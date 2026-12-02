@@ -1,18 +1,34 @@
 "use client";
 
-import { createContext, useContext, useEffect, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useState,
+} from "react";
 import { supabase } from "@/lib/supabase";
 import type { User, Session } from "@supabase/supabase-js";
+import type { Profile } from "@/types";
 
 interface AuthContextType {
   user: User | null;
   session: Session | null;
   loading: boolean;
-  profile: any | null;
+  profile: Profile | null;
   faceVerified: boolean;
-  signIn: (email: string, password: string) => Promise<{ data?: any; error: any }>;
-  signUp: (email: string, password: string, metadata: any) => Promise<{ data?: any; error: any }>;
+  signIn: (
+    email: string,
+    password: string
+  ) => Promise<{ data?: any; error: any }>;
+  signUp: (
+    email: string,
+    password: string,
+    metadata: { full_name: string }
+  ) => Promise<{ data?: any; error: any }>;
   signOut: () => Promise<void>;
+  refreshProfile: () => Promise<void>;
+  updatePassword: (newPassword: string) => Promise<{ error: any }>;
   setFaceVerified: (verified: boolean) => void;
 }
 
@@ -36,7 +52,7 @@ function setStoredFaceVerified(value: boolean): void {
       sessionStorage.removeItem(STORAGE_KEY);
     }
   } catch {
-    // ignore
+    // ignore storage errors
   }
 }
 
@@ -49,6 +65,8 @@ const AuthContext = createContext<AuthContextType>({
   signIn: async () => ({ data: null, error: null }),
   signUp: async () => ({ data: null, error: null }),
   signOut: async () => {},
+  refreshProfile: async () => {},
+  updatePassword: async () => ({ error: null }),
   setFaceVerified: () => {},
 });
 
@@ -58,79 +76,138 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [session, setSession] = useState<Session | null>(null);
   const [loading, setLoading] = useState(true);
-  const [profile, setProfile] = useState<any | null>(null);
+  const [profile, setProfile] = useState<Profile | null>(null);
   const [faceVerified, setFaceVerifiedState] = useState(false);
+
+  const loadProfileForUser = useCallback(async (authUser: User | null) => {
+    if (!authUser) {
+      setProfile(null);
+      return;
+    }
+
+    const { data, error } = await supabase
+      .from("profiles")
+      .select("*")
+      .eq("id", authUser.id)
+      .maybeSingle();
+
+    if (!error && data) {
+      setProfile(data as Profile);
+      return;
+    }
+
+    // Fallback safe student profile until DB trigger row appears
+    setProfile({
+      id: authUser.id,
+      full_name:
+        (authUser.user_metadata?.full_name as string) ||
+        authUser.email?.split("@")[0] ||
+        "User",
+      email: authUser.email || "",
+      role: "student",
+      avatar_url: null,
+      phone: null,
+      created_at: authUser.created_at,
+      updated_at: authUser.created_at,
+    });
+  }, []);
 
   useEffect(() => {
     setFaceVerifiedState(getStoredFaceVerified());
   }, []);
 
   useEffect(() => {
-    const getSession = async () => {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-      setSession(session);
-      setUser(session?.user ?? null);
+    let mounted = true;
 
-      if (session?.user) {
-        const { data } = await supabase
-          .from("profiles")
-          .select("*")
-          .eq("id", session.user.id)
-          .single();
-        setProfile(data);
+    const initAuth = async () => {
+      try {
+        const {
+          data: { session: initialSession },
+        } = await supabase.auth.getSession();
+
+        if (!mounted) return;
+        setSession(initialSession);
+        setUser(initialSession?.user ?? null);
+        await loadProfileForUser(initialSession?.user ?? null);
+      } catch (err) {
+        console.error("Auth initialization error:", err);
+      } finally {
+        if (mounted) setLoading(false);
       }
-
-      setLoading(false);
     };
 
-    getSession();
+    initAuth();
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange(async (_event, session) => {
-      setSession(session);
-      setUser(session?.user ?? null);
-
-      if (session?.user) {
-        const { data } = await supabase
-          .from("profiles")
-          .select("*")
-          .eq("id", session.user.id)
-          .single();
-        setProfile(data);
-      } else {
-        setProfile(null);
-      }
-
+    } = supabase.auth.onAuthStateChange(async (_event, nextSession) => {
+      if (!mounted) return;
+      setSession(nextSession);
+      setUser(nextSession?.user ?? null);
+      await loadProfileForUser(nextSession?.user ?? null);
       setLoading(false);
     });
 
-    return () => subscription.unsubscribe();
-  }, []);
+    return () => {
+      mounted = false;
+      subscription.unsubscribe();
+    };
+  }, [loadProfileForUser]);
+
+  const refreshProfile = useCallback(async () => {
+    if (!user) return;
+    await loadProfileForUser(user);
+  }, [user, loadProfileForUser]);
 
   const signIn = async (email: string, password: string) => {
     try {
       const { data, error } = await supabase.auth.signInWithPassword({
-        email,
+        email: email.trim().toLowerCase(),
         password,
       });
+      if (!error && data?.user) {
+        setSession(data.session);
+        setUser(data.user);
+        await loadProfileForUser(data.user);
+      }
       return { data, error };
     } catch (err: any) {
       return { data: null, error: err };
     }
   };
 
-  const signUp = async (email: string, password: string, metadata: any) => {
+  const signUp = async (
+    email: string,
+    password: string,
+    metadata: { full_name: string }
+  ) => {
     try {
+      const cleanEmail = email.trim().toLowerCase();
       const { data, error } = await supabase.auth.signUp({
-        email,
+        email: cleanEmail,
         password,
         options: {
-          data: metadata,
+          data: {
+            full_name: metadata.full_name.trim(),
+          },
+          emailRedirectTo:
+            typeof window !== "undefined"
+              ? `${window.location.origin}/login`
+              : undefined,
         },
       });
+
+      if (!error && data?.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+        return {
+          data: null,
+          error: {
+            message:
+              "An account with this email already exists. Please sign in or use Forgot Password.",
+            status: 409,
+          },
+        };
+      }
+
       return { data, error };
     } catch (err: any) {
       return { data: null, error: err };
@@ -144,6 +221,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setProfile(null);
     setFaceVerifiedState(false);
     setStoredFaceVerified(false);
+  };
+
+  const updatePassword = async (newPassword: string) => {
+    const { error } = await supabase.auth.updateUser({ password: newPassword });
+    return { error };
   };
 
   const setFaceVerified = (verified: boolean) => {
@@ -162,6 +244,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         signIn,
         signUp,
         signOut,
+        refreshProfile,
+        updatePassword,
         setFaceVerified,
       }}
     >

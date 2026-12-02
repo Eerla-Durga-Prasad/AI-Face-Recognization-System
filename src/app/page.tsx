@@ -1,527 +1,790 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { useAuth } from "@/context/AuthContext";
-import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { Button } from "@/components/ui";
-import { Card } from "@/components/ui";
-import { cn } from "@/lib/utils";
+import { motion } from "framer-motion";
 import {
-  Users,
   Camera,
   ShieldCheck,
+  CalendarCheck,
   BarChart3,
-  TrendingUp,
+  FileSpreadsheet,
+  Users,
   ArrowRight,
-  Sparkles,
-  Zap,
-  Globe,
-  CheckCircle2,
-  Star,
   Menu,
   X,
-  ChevronDown,
-  Phone,
-  Mail,
-  MapPin,
+  ScanFace,
+  CheckCircle2,
+  Building2,
+  Cpu,
+  Lock,
+  Sparkles,
+  Activity,
 } from "lucide-react";
-import {
-  FaFacebook,
-  FaTwitter,
-  FaLinkedin,
-  FaInstagram,
-} from "react-icons/fa";
+import { BrandLogo } from "@/components/BrandLogo";
+import { Button } from "@/components/ui";
+import { useAuth } from "@/context/AuthContext";
+import { cn } from "@/lib/utils";
+
+interface PublicStats {
+  studentsCount: number;
+  enrolledFacesCount: number;
+  departmentsCount: number;
+  attendanceCount: number;
+  sessionsCount: number;
+}
+
+const NAV_ITEMS = [
+  { id: "features", label: "Features" },
+  { id: "how-it-works", label: "How It Works" },
+  { id: "about", label: "About" },
+];
+
+const FEATURES = [
+  {
+    icon: Camera,
+    title: "Real-time Face Recognition",
+    description:
+      "Detects and matches enrolled student faces in-browser using TensorFlow.js and face-api.js with configurable distance thresholds.",
+    accent: "from-blue-500 to-cyan-400",
+  },
+  {
+    icon: ShieldCheck,
+    title: "Secure Face Registration",
+    description:
+      "Multi-sample 128-d face descriptor enrollment with explicit consent confirmation and Row-Level Security protection.",
+    accent: "from-cyan-500 to-emerald-400",
+  },
+  {
+    icon: CalendarCheck,
+    title: "Attendance Tracking",
+    description:
+      "Session-bound attendance logging with atomic duplicate prevention, manual correction workflow, and real-time updates.",
+    accent: "from-violet-500 to-purple-400",
+  },
+  {
+    icon: BarChart3,
+    title: "Analytics Dashboard",
+    description:
+      "Monitor daily, weekly, monthly, and department-wise attendance patterns backed directly by live database records.",
+    accent: "from-blue-600 to-violet-500",
+  },
+  {
+    icon: FileSpreadsheet,
+    title: "Attendance Reports",
+    description:
+      "Generate formatted PDF, Excel (.xlsx), and CSV attendance summaries filtered by date range, department, or student.",
+    accent: "from-purple-500 to-fuchsia-400",
+  },
+  {
+    icon: Users,
+    title: "Multi-Role Support",
+    description:
+      "Dedicated permissions for Administrators, Teachers, and Students enforced across both API routes and Supabase RLS.",
+    accent: "from-emerald-500 to-cyan-400",
+  },
+];
+
+const HOW_IT_WORKS = [
+  {
+    step: "01",
+    title: "Register Students",
+    description:
+      "Register student details and capture authorized face samples with consent validation.",
+  },
+  {
+    step: "02",
+    title: "Start Face Scanner",
+    description:
+      "Open the camera, detect faces, identify enrolled students and mark attendance after validation.",
+  },
+  {
+    step: "03",
+    title: "Analyze Attendance",
+    description:
+      "View attendance records, statistics and downloadable reports.",
+  },
+];
 
 export default function LandingPage() {
-  const { user, loading } = useAuth();
-  const router = useRouter();
+  const { user, loading: authLoading } = useAuth();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
+  const [activeSection, setActiveSection] = useState<string>("");
+  const [stats, setStats] = useState<PublicStats | null>(null);
+  const [statsVerified, setStatsVerified] = useState<boolean>(false);
+  const [statsLoaded, setStatsLoaded] = useState<boolean>(false);
 
   useEffect(() => {
-    if (!loading && user) {
-      router.push("/dashboard");
-    }
-  }, [user, loading, router]);
+    const onScroll = () => {
+      setScrolled(window.scrollY > 16);
+      const offsets = NAV_ITEMS.map((item) => {
+        const el = document.getElementById(item.id);
+        if (!el) return { id: item.id, top: Infinity };
+        return { id: item.id, top: Math.abs(el.getBoundingClientRect().top - 120) };
+      });
+      const closest = offsets.reduce((a, b) => (b.top < a.top ? b : a));
+      if (window.scrollY > 150) {
+        setActiveSection(closest.id);
+      } else {
+        setActiveSection("");
+      }
+    };
 
-  useEffect(() => {
-    const handleScroll = () => setScrolled(window.scrollY > 20);
-    window.addEventListener("scroll", handleScroll);
-    return () => window.removeEventListener("scroll", handleScroll);
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
   }, []);
 
-  if (loading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-blue-50 via-indigo-50 to-purple-50 dark:from-gray-900 dark:via-gray-800 dark:to-gray-900">
-        <div className="flex flex-col items-center gap-4">
-          <div className="w-12 h-12 bg-gradient-to-br from-primary-500 to-accent-500 rounded-xl flex items-center justify-center animate-pulse">
-            <Users className="h-6 w-6 text-white" />
-          </div>
-          <div className="w-8 h-8 border-2 border-primary-500 border-t-transparent rounded-full animate-spin" />
-        </div>
-      </div>
-    );
-  }
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/public-stats")
+      .then((res) => res.json())
+      .then((json) => {
+        if (cancelled) return;
+        setStatsVerified(Boolean(json.verified));
+        setStats(json.data || null);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setStatsVerified(false);
+          setStats(null);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setStatsLoaded(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const currentYear = new Date().getFullYear();
 
   return (
-    <div className="min-h-screen bg-white dark:bg-gray-900">
-      {/* Navigation */}
-      <nav
+    <div className="min-h-screen bg-[#070B18] text-[#F8FAFC] flex flex-col">
+      {/* Sticky Navbar */}
+      <header
         className={cn(
-          "fixed w-full z-50 transition-all duration-300",
+          "sticky top-0 z-50 transition-all duration-300",
           scrolled
-            ? "bg-white/80 dark:bg-gray-900/80 backdrop-blur-xl shadow-sm border-b border-gray-100 dark:border-gray-800"
-            : "bg-transparent"
+            ? "bg-[#070B18]/85 backdrop-blur-xl border-b border-slate-800/80 shadow-lg shadow-black/25"
+            : "bg-[#070B18]/60 backdrop-blur-md border-b border-transparent"
         )}
       >
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex items-center justify-between h-16">
-            <Link href="/" className="flex items-center gap-2">
-              <div className="w-9 h-9 bg-gradient-to-br from-primary-500 to-accent-500 rounded-lg flex items-center justify-center shadow-lg shadow-primary-500/25">
-                <Users className="h-5 w-5 text-white" />
-              </div>
-              <span className="text-lg font-bold bg-gradient-to-r from-primary-600 to-accent-600 bg-clip-text text-transparent">
-                FaceTrack AI
-              </span>
-            </Link>
+          <div className="h-16 flex items-center justify-between gap-4">
+            <BrandLogo />
 
-            <div className="hidden md:flex items-center gap-8">
-              <a href="#features" className="text-sm font-medium text-gray-600 dark:text-gray-300 hover:text-primary-600 transition-colors">
-                Features
-              </a>
-              <a href="#how-it-works" className="text-sm font-medium text-gray-600 dark:text-gray-300 hover:text-primary-600 transition-colors">
-                How It Works
-              </a>
-              <a href="#about" className="text-sm font-medium text-gray-600 dark:text-gray-300 hover:text-primary-600 transition-colors">
-                About
-              </a>
-              <Link href="/login" className="text-sm font-medium text-gray-600 dark:text-gray-300 hover:text-primary-600 transition-colors">
-                Sign In
-              </Link>
-              <Link href="/register">
-                <Button size="sm">Get Started</Button>
-              </Link>
+            <nav className="hidden md:flex items-center gap-8" aria-label="Primary">
+              {NAV_ITEMS.map((item) => (
+                <a
+                  key={item.id}
+                  href={`#${item.id}`}
+                  className={cn(
+                    "text-sm font-medium transition-colors",
+                    activeSection === item.id
+                      ? "text-cyan-400"
+                      : "text-[#94A3B8] hover:text-[#F8FAFC]"
+                  )}
+                >
+                  {item.label}
+                </a>
+              ))}
+            </nav>
+
+            <div className="hidden md:flex items-center gap-3">
+              {!authLoading && user ? (
+                <Link href="/dashboard">
+                  <Button size="sm">
+                    Go to Dashboard
+                    <ArrowRight className="h-4 w-4" />
+                  </Button>
+                </Link>
+              ) : (
+                <>
+                  <Link
+                    href="/login"
+                    className="px-3.5 py-2 text-sm font-medium text-[#94A3B8] hover:text-[#F8FAFC] transition-colors"
+                  >
+                    Sign In
+                  </Link>
+                  <Link href="/register">
+                    <Button size="sm">Get Started</Button>
+                  </Link>
+                </>
+              )}
             </div>
 
             <button
-              className="md:hidden p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800"
-              onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-              aria-label="Toggle menu"
+              type="button"
+              onClick={() => setMobileMenuOpen((prev) => !prev)}
+              className="md:hidden p-2 rounded-xl text-slate-300 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+              aria-label={mobileMenuOpen ? "Close menu" : "Open menu"}
+              aria-expanded={mobileMenuOpen}
             >
-              {mobileMenuOpen ? <X className="h-6 w-6" /> : <Menu className="h-6 w-6" />}
+              {mobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
             </button>
           </div>
         </div>
 
+        {/* Mobile Drawer */}
         {mobileMenuOpen && (
-          <div className="md:hidden bg-white dark:bg-gray-900 border-t border-gray-100 dark:border-gray-800 shadow-lg">
-            <div className="px-4 py-4 space-y-3">
-              <a href="#features" className="block text-sm font-medium text-gray-700 dark:text-gray-300 hover:text-primary-600" onClick={() => setMobileMenuOpen(false)}>Features</a>
-              <a href="#how-it-works" className="block text-sm font-medium text-gray-700 dark:text-gray-300 hover:text-primary-600" onClick={() => setMobileMenuOpen(false)}>How It Works</a>
-              <a href="#about" className="block text-sm font-medium text-gray-700 dark:text-gray-300 hover:text-primary-600" onClick={() => setMobileMenuOpen(false)}>About</a>
-              <Link href="/login" className="block text-sm font-medium text-gray-700 dark:text-gray-300 hover:text-primary-600" onClick={() => setMobileMenuOpen(false)}>Sign In</Link>
-              <Link href="/register" onClick={() => setMobileMenuOpen(false)}>
-                <Button className="w-full">Get Started</Button>
-              </Link>
+          <div className="md:hidden bg-[#0D1426] border-t border-slate-800 px-4 py-4 space-y-2">
+            {NAV_ITEMS.map((item) => (
+              <a
+                key={item.id}
+                href={`#${item.id}`}
+                onClick={() => setMobileMenuOpen(false)}
+                className={cn(
+                  "block px-3 py-2.5 rounded-xl text-sm font-medium transition-colors",
+                  activeSection === item.id
+                    ? "bg-cyan-500/10 text-cyan-400"
+                    : "text-slate-300 hover:bg-white/5 hover:text-white"
+                )}
+              >
+                {item.label}
+              </a>
+            ))}
+            <div className="pt-3 mt-2 border-t border-slate-800 flex flex-col gap-2">
+              {!authLoading && user ? (
+                <Link href="/dashboard" onClick={() => setMobileMenuOpen(false)}>
+                  <Button className="w-full">Go to Dashboard</Button>
+                </Link>
+              ) : (
+                <>
+                  <Link href="/login" onClick={() => setMobileMenuOpen(false)}>
+                    <Button variant="secondary" className="w-full">
+                      Sign In
+                    </Button>
+                  </Link>
+                  <Link href="/register" onClick={() => setMobileMenuOpen(false)}>
+                    <Button className="w-full">Get Started</Button>
+                  </Link>
+                </>
+              )}
             </div>
           </div>
         )}
-      </nav>
+      </header>
 
-      {/* Hero Section */}
-      <section className="relative pt-32 pb-24 px-4 overflow-hidden">
-        <div className="absolute inset-0 bg-gradient-to-br from-primary-50 via-indigo-50 to-accent-50 dark:from-gray-900 dark:via-gray-800 dark:to-gray-900" />
-        <div className="absolute top-20 left-10 w-72 h-72 bg-primary-400/20 rounded-full blur-3xl animate-pulse" />
-        <div className="absolute bottom-20 right-10 w-96 h-96 bg-accent-400/20 rounded-full blur-3xl animate-pulse" style={{ animationDelay: "1s" }} />
+      <main className="flex-1">
+        {/* Hero Section */}
+        <section className="relative overflow-hidden py-14 sm:py-20 lg:py-24 px-4 sm:px-6 lg:px-8">
+          {/* Subtle ambient radial gradients */}
+          <div
+            className="pointer-events-none absolute -top-24 left-1/4 w-80 h-80 rounded-full bg-[#2563EB]/15 blur-3xl"
+            aria-hidden="true"
+          />
+          <div
+            className="pointer-events-none absolute bottom-0 right-1/5 w-96 h-96 rounded-full bg-[#8B5CF6]/15 blur-3xl"
+            aria-hidden="true"
+          />
 
-        <div className="relative max-w-7xl mx-auto">
-          <div className="text-center max-w-4xl mx-auto">
-            <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-primary-100 dark:bg-primary-900/30 text-primary-700 dark:text-primary-400 text-sm font-semibold mb-8 animate-fade-in">
-              <Sparkles className="h-4 w-4" />
-              AI-Powered Attendance System
-            </div>
-
-            <h1 className="text-4xl sm:text-5xl md:text-6xl lg:text-7xl font-extrabold text-gray-900 dark:text-white leading-[1.1] mb-6 animate-slide-up">
-              Smart Attendance,
-              <br />
-              <span className="bg-gradient-to-r from-primary-600 via-accent-500 to-primary-600 bg-clip-text text-transparent">
-                Zero Effort
-              </span>
-            </h1>
-
-            <p className="text-lg sm:text-xl text-gray-600 dark:text-gray-300 mb-10 max-w-2xl mx-auto leading-relaxed animate-slide-up" style={{ animationDelay: "0.1s" }}>
-              Revolutionize your classroom with AI-powered facial recognition.
-              Mark attendance in seconds, eliminate proxy calls, and gain
-              actionable insights with FaceTrack AI.
-            </p>
-
-            <div className="flex flex-col sm:flex-row items-center justify-center gap-4 animate-slide-up" style={{ animationDelay: "0.2s" }}>
-              <Link href="/register">
-                <Button size="lg" className="w-full sm:w-auto group shadow-xl shadow-primary-500/25">
-                  Start Free Trial
-                  <ArrowRight className="h-5 w-5 ml-2 group-hover:translate-x-1 transition-transform" />
-                </Button>
-              </Link>
-              <Link href="/login">
-                <Button variant="secondary" size="lg" className="w-full sm:w-auto border-gray-200 dark:border-gray-700">
-                  Sign In
-                </Button>
-              </Link>
-            </div>
-
-            <div className="flex items-center justify-center gap-6 mt-8 text-sm text-gray-500 dark:text-gray-400 animate-slide-up" style={{ animationDelay: "0.3s" }}>
-              <div className="flex items-center gap-2">
-                <CheckCircle2 className="h-4 w-4 text-emerald-500" />
-                No credit card required
+          <div className="relative max-w-7xl mx-auto grid lg:grid-cols-12 gap-10 lg:gap-12 items-center">
+            {/* Left Copy */}
+            <motion.div
+              initial={{ opacity: 0, y: 16 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.45 }}
+              className="lg:col-span-6 text-center lg:text-left"
+            >
+              <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#111B32] border border-cyan-500/30 text-cyan-300 text-xs font-medium mb-6">
+                <Sparkles className="h-3.5 w-3.5" />
+                AI Facial Recognition Attendance Platform
               </div>
-              <div className="flex items-center gap-2">
-                <CheckCircle2 className="h-4 w-4 text-emerald-500" />
-                Free tier available
-              </div>
-              <div className="flex items-center gap-2">
-                <CheckCircle2 className="h-4 w-4 text-emerald-500" />
-                Secure & private
-              </div>
-            </div>
-          </div>
 
-          {/* Hero Visual */}
-          <div className="mt-20 relative animate-slide-up" style={{ animationDelay: "0.4s" }}>
-            <div className="absolute -inset-4 bg-gradient-to-r from-primary-500/10 to-accent-500/10 rounded-3xl blur-2xl" />
-            <div className="relative glass-card rounded-3xl p-6 shadow-2xl">
-              <div className="flex items-center gap-3 mb-6">
-                <div className="flex gap-1.5">
-                  <div className="w-3 h-3 rounded-full bg-red-400" />
-                  <div className="w-3 h-3 rounded-full bg-yellow-400" />
-                  <div className="w-3 h-3 rounded-full bg-emerald-400" />
-                </div>
-                <div className="flex-1 text-center">
-                  <div className="inline-flex items-center justify-center w-10 h-10 bg-gradient-to-br from-primary-500 to-accent-500 rounded-xl text-white">
-                    <Camera className="h-5 w-5" />
-                  </div>
-                </div>
-                <div className="w-20" />
-              </div>
-              <div className="grid grid-cols-3 gap-3">
-                {[
-                  { name: "Alice", initial: "A", color: "from-primary-400 to-accent-400" },
-                  { name: "Bob", initial: "B", color: "from-emerald-400 to-teal-400" },
-                  { name: "Carol", initial: "C", color: "from-amber-400 to-orange-400" },
-                  { name: "Dave", initial: "D", color: "from-violet-400 to-purple-400" },
-                  { name: "Eve", initial: "E", color: "from-rose-400 to-pink-400" },
-                  { name: "Frank", initial: "F", color: "from-cyan-400 to-blue-400" },
-                ].map((s, i) => (
-                  <div
-                    key={i}
-                    className="aspect-square bg-gradient-to-br from-gray-50 to-gray-100 dark:from-gray-700 dark:to-gray-600 rounded-xl flex items-center justify-center hover:scale-105 transition-transform duration-300"
-                  >
-                    <div className="text-center">
-                      <div className={cn("w-10 h-10 bg-gradient-to-br", s.color, "rounded-full mx-auto mb-1.5 flex items-center justify-center text-white font-bold text-sm")}>
-                        {s.initial}
-                      </div>
-                      <span className="text-[10px] text-gray-400">{s.name}</span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
+              <h1 className="text-3xl sm:text-5xl lg:text-[3.5rem] font-extrabold tracking-tight leading-[1.1] text-[#F8FAFC] mb-5">
+                Smart Attendance,
+                <br />
+                <span className="gradient-text">Zero Effort.</span>
+              </h1>
 
-      {/* Stats Bar */}
-      <section className="relative py-12 px-4 bg-gray-50 dark:bg-gray-800/50">
-        <div className="max-w-7xl mx-auto">
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-8">
-            {[
-              { value: "10K+", label: "Students Tracked", icon: <Users className="h-6 w-6" /> },
-              { value: "99.2%", label: "Recognition Accuracy", icon: <ShieldCheck className="h-6 w-6" /> },
-              { value: "500+", label: "Institutions", icon: <Globe className="h-6 w-6" /> },
-              { value: "24/7", label: "Support", icon: <Zap className="h-6 w-6" /> },
-            ].map((stat, i) => (
-              <div key={i} className="text-center">
-                <div className="inline-flex items-center justify-center w-14 h-14 bg-gradient-to-br from-primary-500/10 to-accent-500/10 rounded-2xl mb-3">
-                  <span className="text-primary-600 dark:text-primary-400">{stat.icon}</span>
-                </div>
-                <p className="text-2xl font-bold text-gray-900 dark:text-white">{stat.value}</p>
-                <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">{stat.label}</p>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* Features Section */}
-      <section id="features" className="py-24 px-4">
-        <div className="max-w-7xl mx-auto">
-          <div className="text-center mb-16">
-            <h2 className="text-3xl sm:text-4xl font-bold text-gray-900 dark:text-white mb-4">
-              Powerful Features
-            </h2>
-            <p className="text-lg text-gray-600 dark:text-gray-300 max-w-2xl mx-auto">
-              Everything you need to manage attendance efficiently with cutting-edge AI technology
-            </p>
-          </div>
-          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-6">
-            {[
-              {
-                icon: <Camera className="h-8 w-8" />,
-                title: "Real-time Recognition",
-                description: "Advanced facial recognition that works in real-time with 99.2% accuracy",
-                color: "from-primary-500 to-cyan-500",
-              },
-              {
-                icon: <ShieldCheck className="h-8 w-8" />,
-                title: "Anti-Spoofing",
-                description: "Advanced liveness detection prevents photo and screen spoofing",
-                color: "from-emerald-500 to-teal-500",
-              },
-              {
-                icon: <BarChart3 className="h-8 w-8" />,
-                title: "Analytics Dashboard",
-                description: "Comprehensive analytics with beautiful charts and insights",
-                color: "from-violet-500 to-purple-500",
-              },
-              {
-                icon: <TrendingUp className="h-8 w-8" />,
-                title: "Attendance Tracking",
-                description: "Track attendance patterns and identify trends easily",
-                color: "from-amber-500 to-orange-500",
-              },
-              {
-                icon: <Zap className="h-8 w-8" />,
-                title: "Instant Reports",
-                description: "Generate PDF and Excel reports with a single click",
-                color: "from-rose-500 to-pink-500",
-              },
-              {
-                icon: <Globe className="h-8 w-8" />,
-                title: "Multi-Role Support",
-                description: "Separate dashboards for Admin, Teachers, and Students",
-                color: "from-blue-500 to-indigo-500",
-              },
-            ].map((feature, i) => (
-              <Card key={i} hover className="group">
-                <div className={cn("text-white mb-4 p-3 rounded-xl bg-gradient-to-br", feature.color, "group-hover:scale-110 transition-transform duration-300")}>
-                  {feature.icon}
-                </div>
-                <h3 className="text-xl font-semibold text-gray-900 dark:text-white mb-2">
-                  {feature.title}
-                </h3>
-                <p className="text-gray-600 dark:text-gray-300">
-                  {feature.description}
-                </p>
-              </Card>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* How It Works */}
-      <section id="how-it-works" className="py-24 px-4 bg-gray-50 dark:bg-gray-800/50">
-        <div className="max-w-7xl mx-auto">
-          <div className="text-center mb-16">
-            <h2 className="text-3xl sm:text-4xl font-bold text-gray-900 dark:text-white mb-4">
-              How It Works
-            </h2>
-            <p className="text-lg text-gray-600 dark:text-gray-300 max-w-2xl mx-auto">
-              Three simple steps to automate your attendance management
-            </p>
-          </div>
-          <div className="grid md:grid-cols-3 gap-8 relative">
-            <div className="hidden md:block absolute top-16 left-1/6 right-1/6 h-1 bg-gradient-to-r from-primary-500 via-accent-500 to-primary-500 rounded-full" />
-            {[
-              {
-                step: "01",
-                title: "Register Students",
-                description: "Add student details with photos. Our AI captures face embeddings automatically for future recognition.",
-              },
-              {
-                step: "02",
-                title: "Start Scanner",
-                description: "Open webcam in class. The system recognizes faces and marks attendance automatically in real-time.",
-              },
-              {
-                step: "03",
-                title: "Analyze Data",
-                description: "View detailed reports, attendance percentages, and export data anytime from your dashboard.",
-              },
-            ].map((step, i) => (
-              <div key={i} className="relative text-center">
-                <div className="inline-flex items-center justify-center w-16 h-16 bg-gradient-to-br from-primary-500 to-accent-500 rounded-full text-white text-xl font-bold mb-6 relative z-10 shadow-lg shadow-primary-500/25">
-                  {step.step}
-                </div>
-                <h3 className="text-xl font-semibold text-gray-900 dark:text-white mb-3">
-                  {step.title}
-                </h3>
-                <p className="text-gray-600 dark:text-gray-300 max-w-xs mx-auto">
-                  {step.description}
-                </p>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* About College Section */}
-      <section id="about" className="py-24 px-4">
-        <div className="max-w-7xl mx-auto">
-          <div className="grid lg:grid-cols-2 gap-12 items-center">
-            <div>
-              <h2 className="text-3xl sm:text-4xl font-bold text-gray-900 dark:text-white mb-6">
-                About Our College
-              </h2>
-              <p className="text-gray-600 dark:text-gray-300 leading-relaxed mb-6">
-                FaceTrack AI is deployed across our institution to streamline attendance management.
-                Our AI-powered system eliminates manual attendance taking, reduces errors, and provides
-                valuable insights into student participation and engagement.
+              <p className="text-base sm:text-lg text-[#94A3B8] max-w-xl mx-auto lg:mx-0 leading-relaxed mb-8">
+                Revolutionize your classroom with AI-powered facial recognition. Mark attendance
+                efficiently, reduce manual work and gain meaningful attendance insights.
               </p>
-              <div className="space-y-4">
-                {[
-                  "AI-powered facial recognition for automatic attendance",
-                  "Real-time monitoring and instant notifications",
-                  "Comprehensive analytics and reporting",
-                  "Secure and privacy-compliant data handling",
-                  "Mobile-responsive design for all devices",
-                ].map((item, i) => (
-                  <div key={i} className="flex items-start gap-3">
-                    <CheckCircle2 className="h-5 w-5 text-emerald-500 mt-0.5 flex-shrink-0" />
-                    <span className="text-gray-700 dark:text-gray-300">{item}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-            <div className="relative">
-              <div className="absolute -inset-4 bg-gradient-to-r from-primary-500/10 to-accent-500/10 rounded-3xl blur-2xl" />
-              <div className="relative glass-card rounded-3xl p-8 shadow-xl">
-                <div className="aspect-video bg-gradient-to-br from-primary-100 to-accent-100 dark:from-primary-900/20 dark:to-accent-900/20 rounded-2xl flex items-center justify-center mb-6">
-                  <div className="text-center">
-                    <div className="w-20 h-20 bg-gradient-to-br from-primary-500 to-accent-500 rounded-2xl mx-auto mb-4 flex items-center justify-center text-white">
-                      <Users className="h-10 w-10" />
-                    </div>
-                    <p className="text-gray-500 dark:text-gray-400">College Campus</p>
-                  </div>
-                </div>
-                <div className="grid grid-cols-3 gap-4">
-                  <div className="text-center p-4 rounded-xl bg-white dark:bg-gray-800">
-                    <p className="text-2xl font-bold text-primary-600">5</p>
-                    <p className="text-xs text-gray-500">Departments</p>
-                  </div>
-                  <div className="text-center p-4 rounded-xl bg-white dark:bg-gray-800">
-                    <p className="text-2xl font-bold text-accent-600">98%</p>
-                    <p className="text-xs text-gray-500">Accuracy</p>
-                  </div>
-                  <div className="text-center p-4 rounded-xl bg-white dark:bg-gray-800">
-                    <p className="text-2xl font-bold text-emerald-600">24/7</p>
-                    <p className="text-xs text-gray-500">Monitoring</p>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
 
-      {/* CTA Section */}
-      <section className="py-24 px-4">
-        <div className="max-w-4xl mx-auto">
-          <Card className="text-center bg-gradient-to-r from-primary-600 to-accent-600 border-0 text-white p-12">
-            <h2 className="text-3xl sm:text-4xl font-bold mb-4">
-              Ready to Transform Your Attendance System?
-            </h2>
-            <p className="text-xl mb-8 text-white/80">
-              Join thousands of institutions using FaceTrack AI for smarter attendance management
-            </p>
-            <div className="flex flex-col sm:flex-row items-center justify-center gap-4">
-              <Link href="/register">
-                <Button
-                  size="lg"
-                  className="bg-white text-primary-600 hover:bg-gray-100 shadow-lg w-full sm:w-auto"
-                >
-                  Get Started Free
-                  <ArrowRight className="h-5 w-5 ml-2" />
-                </Button>
-              </Link>
-              <Link href="/login">
-                <Button
-                  variant="ghost"
-                  size="lg"
-                  className="text-white border-2 border-white/30 hover:bg-white/10 w-full sm:w-auto"
-                >
-                  Sign In
-                </Button>
-              </Link>
-            </div>
-          </Card>
-        </div>
-      </section>
+              <div className="flex flex-col sm:flex-row items-center justify-center lg:justify-start gap-3.5">
+                <Link href={user ? "/dashboard" : "/register"} className="w-full sm:w-auto">
+                  <Button size="lg" className="w-full sm:w-auto">
+                    {user ? "Open Dashboard" : "Start Free Trial"}
+                    <ArrowRight className="h-4 w-4" />
+                  </Button>
+                </Link>
+                <a href="#how-it-works" className="w-full sm:w-auto">
+                  <Button variant="secondary" size="lg" className="w-full sm:w-auto">
+                    Learn More
+                  </Button>
+                </a>
+              </div>
 
-      {/* Footer */}
-      <footer className="border-t border-gray-200 dark:border-gray-800 py-16 px-4 bg-gray-50 dark:bg-gray-900">
-        <div className="max-w-7xl mx-auto">
-          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-8 mb-12">
-            <div>
-              <div className="flex items-center gap-2 mb-4">
-                <div className="w-8 h-8 bg-gradient-to-br from-primary-500 to-accent-500 rounded-lg flex items-center justify-center">
-                  <Users className="h-5 w-5 text-white" />
-                </div>
-                <span className="text-lg font-bold bg-gradient-to-r from-primary-600 to-accent-600 bg-clip-text text-transparent">
-                  FaceTrack AI
+              <div className="mt-7 flex flex-wrap items-center justify-center lg:justify-start gap-x-6 gap-y-2 text-xs sm:text-sm text-[#94A3B8]">
+                <span className="inline-flex items-center gap-1.5">
+                  <CheckCircle2 className="h-4 w-4 text-[#10B981]" />
+                  In-browser TensorFlow.js models
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <CheckCircle2 className="h-4 w-4 text-[#10B981]" />
+                  Role-based RLS security
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <CheckCircle2 className="h-4 w-4 text-[#10B981]" />
+                  PDF & Excel exports
                 </span>
               </div>
-              <p className="text-sm text-gray-500 dark:text-gray-400">
-                AI-powered student attendance management system built for the future of education.
+            </motion.div>
+
+            {/* Right Interactive Facial Recognition Preview */}
+            <motion.div
+              initial={{ opacity: 0, y: 18 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.5, delay: 0.1 }}
+              className="lg:col-span-6"
+            >
+              <div className="glass-card gradient-border rounded-3xl p-4 sm:p-6 shadow-2xl">
+                <div className="flex items-center justify-between pb-4 mb-4 border-b border-slate-800">
+                  <div className="flex items-center gap-2">
+                    <span className="w-2.5 h-2.5 rounded-full bg-red-400/80" />
+                    <span className="w-2.5 h-2.5 rounded-full bg-amber-400/80" />
+                    <span className="w-2.5 h-2.5 rounded-full bg-emerald-400/80" />
+                    <span className="ml-2 text-xs font-medium text-slate-400">
+                      Live Scanner Interface Preview
+                    </span>
+                  </div>
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-emerald-300 text-[11px] font-medium">
+                    <Activity className="h-3 w-3" />
+                    128-d Vector Match
+                  </span>
+                </div>
+
+                <div className="grid sm:grid-cols-5 gap-4 items-stretch">
+                  {/* Simulated Camera Viewport Graphic */}
+                  <div className="sm:col-span-3 relative rounded-2xl bg-[#070B18] border border-slate-800 p-5 flex flex-col items-center justify-center min-h-[220px] overflow-hidden">
+                    <div
+                      className="absolute inset-0 opacity-20"
+                      style={{
+                        backgroundImage:
+                          "radial-gradient(circle at 1px 1px, rgba(56, 189, 248, 0.35) 1px, transparent 0)",
+                        backgroundSize: "18px 18px",
+                      }}
+                    />
+                    <div className="relative w-32 h-32 sm:w-36 sm:h-36 flex items-center justify-center">
+                      {/* Corner detection brackets */}
+                      <span className="absolute top-0 left-0 w-5 h-5 border-t-2 border-l-2 border-cyan-400 rounded-tl-md" />
+                      <span className="absolute top-0 right-0 w-5 h-5 border-t-2 border-r-2 border-cyan-400 rounded-tr-md" />
+                      <span className="absolute bottom-0 left-0 w-5 h-5 border-b-2 border-l-2 border-violet-400 rounded-bl-md" />
+                      <span className="absolute bottom-0 right-0 w-5 h-5 border-b-2 border-r-2 border-violet-400 rounded-br-md" />
+
+                      <div className="w-20 h-20 rounded-2xl bg-gradient-to-br from-blue-600/20 to-violet-600/20 border border-cyan-500/30 flex items-center justify-center">
+                        <ScanFace className="h-10 w-10 text-cyan-300" />
+                      </div>
+                    </div>
+                    <div className="relative mt-4 flex items-center gap-2 text-xs text-slate-300 bg-[#111B32] px-3 py-1.5 rounded-lg border border-slate-700/70">
+                      <span className="w-2 h-2 rounded-full bg-cyan-400 animate-pulse" />
+                      68-Point Landmarks • TinyFaceDetector
+                    </div>
+                  </div>
+
+                  {/* Pipeline Steps Card */}
+                  <div className="sm:col-span-2 flex flex-col justify-between gap-2.5">
+                    {[
+                      {
+                        label: "Face Detection",
+                        sub: "Single-face & lighting check",
+                        color: "text-cyan-400",
+                      },
+                      {
+                        label: "Descriptor Match",
+                        sub: "Euclidean distance check",
+                        color: "text-blue-400",
+                      },
+                      {
+                        label: "Session Guard",
+                        sub: "DB unique constraint",
+                        color: "text-violet-400",
+                      },
+                    ].map((node) => (
+                      <div
+                        key={node.label}
+                        className="rounded-xl bg-[#0D1426] border border-slate-800/90 p-3"
+                      >
+                        <p className={cn("text-xs font-semibold", node.color)}>
+                          {node.label}
+                        </p>
+                        <p className="text-[11px] text-[#94A3B8] mt-0.5">{node.sub}</p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </motion.div>
+          </div>
+        </section>
+
+        {/* Statistics Section (Database-Verified Only, Zero Fabricated Metrics) */}
+        <section className="py-12 px-4 sm:px-6 lg:px-8 border-y border-slate-800/80 bg-[#0D1426]/60">
+          <div className="max-w-7xl mx-auto">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-6">
+              <p className="text-xs font-semibold uppercase tracking-wider text-cyan-400">
+                Live System Metrics
               </p>
-              <div className="flex items-center gap-3 mt-4">
-                <a href="#" className="p-2 rounded-lg bg-gray-100 dark:bg-gray-800 text-gray-400 hover:text-primary-600 transition-colors" aria-label="Facebook">
-                  <FaFacebook className="h-4 w-4" />
-                </a>
-                <a href="#" className="p-2 rounded-lg bg-gray-100 dark:bg-gray-800 text-gray-400 hover:text-primary-600 transition-colors" aria-label="Twitter">
-                  <FaTwitter className="h-4 w-4" />
-                </a>
-                <a href="#" className="p-2 rounded-lg bg-gray-100 dark:bg-gray-800 text-gray-400 hover:text-primary-600 transition-colors" aria-label="LinkedIn">
-                  <FaLinkedin className="h-4 w-4" />
-                </a>
-                <a href="#" className="p-2 rounded-lg bg-gray-100 dark:bg-gray-800 text-gray-400 hover:text-primary-600 transition-colors" aria-label="Instagram">
-                  <FaInstagram className="h-4 w-4" />
-                </a>
+              <p className="text-xs text-[#94A3B8]">
+                {!statsLoaded
+                  ? "Connecting to Supabase..."
+                  : statsVerified
+                  ? "Verified from live Supabase database records"
+                  : "Demo status — run migration 001 or configure service role to publish live counts"}
+              </p>
+            </div>
+
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
+              <div className="glass-card rounded-2xl p-5">
+                <div className="flex items-center justify-between mb-2">
+                  <span className="text-xs font-medium text-[#94A3B8]">Students Tracked</span>
+                  <Users className="h-4 w-4 text-blue-400" />
+                </div>
+                <p className="text-2xl sm:text-3xl font-bold text-[#F8FAFC]">
+                  {!statsLoaded
+                    ? "—"
+                    : statsVerified && stats
+                    ? stats.studentsCount
+                    : "Demo"}
+                </p>
+                <p className="text-[11px] text-slate-400 mt-1">
+                  {statsVerified && stats
+                    ? `${stats.enrolledFacesCount} biometric face(s) enrolled`
+                    : "Verified after auth / DB sync"}
+                </p>
+              </div>
+
+              <div className="glass-card rounded-2xl p-5">
+                <div className="flex items-center justify-between mb-2">
+                  <span className="text-xs font-medium text-[#94A3B8]">
+                    Recognition Accuracy
+                  </span>
+                  <Cpu className="h-4 w-4 text-cyan-400" />
+                </div>
+                <p className="text-xl sm:text-2xl font-bold text-[#F8FAFC]">
+                  Threshold-Based
+                </p>
+                <p className="text-[11px] text-slate-400 mt-1">
+                  Euclidean distance (no unverified benchmark claimed)
+                </p>
+              </div>
+
+              <div className="glass-card rounded-2xl p-5">
+                <div className="flex items-center justify-between mb-2">
+                  <span className="text-xs font-medium text-[#94A3B8]">Institutions</span>
+                  <Building2 className="h-4 w-4 text-violet-400" />
+                </div>
+                <p className="text-2xl sm:text-3xl font-bold text-[#F8FAFC]">
+                  {!statsLoaded
+                    ? "—"
+                    : statsVerified && stats
+                    ? `1 (${stats.departmentsCount} Depts)`
+                    : "Campus Ready"}
+                </p>
+                <p className="text-[11px] text-slate-400 mt-1">
+                  Department & class multi-cohort schema
+                </p>
+              </div>
+
+              <div className="glass-card rounded-2xl p-5">
+                <div className="flex items-center justify-between mb-2">
+                  <span className="text-xs font-medium text-[#94A3B8]">
+                    System Availability
+                  </span>
+                  <Lock className="h-4 w-4 text-emerald-400" />
+                </div>
+                <p className="text-2xl sm:text-3xl font-bold text-[#F8FAFC]">
+                  {statsLoaded ? "Online" : "Checking"}
+                </p>
+                <p className="text-[11px] text-slate-400 mt-1">
+                  Supabase Auth & Next.js API active
+                </p>
               </div>
             </div>
-            <div>
-              <h4 className="font-semibold text-gray-900 dark:text-white mb-4">Product</h4>
-              <ul className="space-y-2 text-sm text-gray-500 dark:text-gray-400">
-                <li><a href="#features" className="hover:text-primary-600 transition-colors">Features</a></li>
-                <li><a href="#how-it-works" className="hover:text-primary-600 transition-colors">How It Works</a></li>
-                <li><a href="#about" className="hover:text-primary-600 transition-colors">About</a></li>
-                <li><Link href="/login" className="hover:text-primary-600 transition-colors">Sign In</Link></li>
+          </div>
+        </section>
+
+        {/* Features Section */}
+        <section id="features" className="py-16 sm:py-24 px-4 sm:px-6 lg:px-8">
+          <div className="max-w-7xl mx-auto">
+            <div className="text-center max-w-2xl mx-auto mb-12 sm:mb-16">
+              <span className="text-xs font-semibold uppercase tracking-wider text-cyan-400">
+                Platform Capabilities
+              </span>
+              <h2 className="text-2xl sm:text-4xl font-bold mt-2 mb-4">
+                Built for Real Classroom Attendance
+              </h2>
+              <p className="text-sm sm:text-base text-[#94A3B8]">
+                Every module integrates directly with Supabase and client-side face recognition for
+                accurate, auditable record keeping.
+              </p>
+            </div>
+
+            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-5 sm:gap-6">
+              {FEATURES.map((feature, idx) => (
+                <motion.div
+                  key={feature.title}
+                  initial={{ opacity: 0, y: 14 }}
+                  whileInView={{ opacity: 1, y: 0 }}
+                  viewport={{ once: true, amount: 0.2 }}
+                  transition={{ duration: 0.35, delay: idx * 0.05 }}
+                  className="glass-card glass-card-hover rounded-2xl p-6"
+                >
+                  <div
+                    className={cn(
+                      "w-11 h-11 rounded-xl bg-gradient-to-br flex items-center justify-center text-white mb-4 shadow-lg",
+                      feature.accent
+                    )}
+                  >
+                    <feature.icon className="h-5 w-5" />
+                  </div>
+                  <h3 className="text-lg font-semibold text-[#F8FAFC] mb-2">
+                    {feature.title}
+                  </h3>
+                  <p className="text-sm text-[#94A3B8] leading-relaxed">
+                    {feature.description}
+                  </p>
+                </motion.div>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* How It Works */}
+        <section
+          id="how-it-works"
+          className="py-16 sm:py-24 px-4 sm:px-6 lg:px-8 bg-[#0D1426]/65 border-y border-slate-800/80"
+        >
+          <div className="max-w-7xl mx-auto">
+            <div className="text-center max-w-2xl mx-auto mb-12 sm:mb-16">
+              <span className="text-xs font-semibold uppercase tracking-wider text-violet-400">
+                Workflow
+              </span>
+              <h2 className="text-2xl sm:text-4xl font-bold mt-2 mb-4">How It Works</h2>
+              <p className="text-sm sm:text-base text-[#94A3B8]">
+                Three straightforward steps from student enrollment to verified reports.
+              </p>
+            </div>
+
+            <div className="grid md:grid-cols-3 gap-6">
+              {HOW_IT_WORKS.map((item) => (
+                <div
+                  key={item.step}
+                  className="glass-card rounded-2xl p-6 sm:p-7 flex flex-col items-start"
+                >
+                  <span className="inline-flex items-center justify-center px-3 py-1 rounded-full bg-gradient-to-r from-blue-600/20 to-violet-600/20 border border-blue-500/30 text-cyan-300 text-xs font-bold tracking-widest mb-5">
+                    {item.step}
+                  </span>
+                  <h3 className="text-xl font-semibold text-[#F8FAFC] mb-2.5">
+                    {item.title}
+                  </h3>
+                  <p className="text-sm text-[#94A3B8] leading-relaxed">
+                    {item.description}
+                  </p>
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* About Our College */}
+        <section id="about" className="py-16 sm:py-24 px-4 sm:px-6 lg:px-8">
+          <div className="max-w-7xl mx-auto grid lg:grid-cols-12 gap-10 items-center">
+            <div className="lg:col-span-6 space-y-5">
+              <span className="text-xs font-semibold uppercase tracking-wider text-cyan-400">
+                Academic Deployment
+              </span>
+              <h2 className="text-2xl sm:text-4xl font-bold">About Our College</h2>
+              <p className="text-sm sm:text-base text-[#94A3B8] leading-relaxed">
+                FaceTrack AI is designed for academic institutions looking to replace manual
+                roll-call sheets with structured, transparent attendance tracking across engineering
+                and technical departments.
+              </p>
+              <ul className="space-y-3 pt-1">
+                {[
+                  "Supports academic departments including CSE, AIML, Data Science, ECE, EEE, Mechanical, and Civil Engineering.",
+                  "Explicit student biometric consent with reversible sample purge and retention controls.",
+                  "Teacher and administrator oversight for session verification and manual attendance corrections.",
+                  "Responsive web interface accessible on classroom laptops, tablets, and mobile devices.",
+                ].map((point) => (
+                  <li key={point} className="flex items-start gap-3 text-sm text-slate-300">
+                    <CheckCircle2 className="h-5 w-5 text-[#10B981] flex-shrink-0 mt-0.5" />
+                    <span>{point}</span>
+                  </li>
+                ))}
               </ul>
             </div>
+
+            <div className="lg:col-span-6">
+              <div className="glass-card rounded-3xl p-6 sm:p-8 space-y-6">
+                <div className="rounded-2xl bg-[#070B18] border border-slate-800 p-6 flex flex-col items-center text-center">
+                  <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-[#2563EB] to-[#8B5CF6] flex items-center justify-center mb-4 shadow-lg shadow-blue-600/20">
+                    <Building2 className="h-8 w-8 text-white" />
+                  </div>
+                  <h3 className="text-lg font-semibold text-[#F8FAFC]">
+                    Campus Attendance Infrastructure
+                  </h3>
+                  <p className="text-xs sm:text-sm text-[#94A3B8] mt-1 max-w-md">
+                    Configure institution details, departments, subjects, and recognition thresholds
+                    inside Settings once signed in as an Administrator.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-3 gap-3 text-center">
+                  <div className="rounded-xl bg-[#0D1426] border border-slate-800 p-3.5">
+                    <p className="text-lg sm:text-xl font-bold text-cyan-400">
+                      {statsVerified && stats ? stats.departmentsCount : "7"}
+                    </p>
+                    <p className="text-[11px] text-[#94A3B8] mt-0.5">Default Depts</p>
+                  </div>
+                  <div className="rounded-xl bg-[#0D1426] border border-slate-800 p-3.5">
+                    <p className="text-lg sm:text-xl font-bold text-violet-400">3 Roles</p>
+                    <p className="text-[11px] text-[#94A3B8] mt-0.5">Admin / Faculty / Student</p>
+                  </div>
+                  <div className="rounded-xl bg-[#0D1426] border border-slate-800 p-3.5">
+                    <p className="text-lg sm:text-xl font-bold text-emerald-400">3 Formats</p>
+                    <p className="text-[11px] text-[#94A3B8] mt-0.5">PDF / XLSX / CSV</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* CTA Section */}
+        <section className="py-16 sm:py-20 px-4 sm:px-6 lg:px-8">
+          <div className="max-w-5xl mx-auto">
+            <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-[#1E3A8A] via-[#4C1D95] to-[#581C87] border border-white/10 p-8 sm:p-12 text-center shadow-2xl">
+              <h2 className="text-2xl sm:text-4xl font-bold text-white mb-4">
+                Ready to Transform Your Attendance System?
+              </h2>
+              <p className="text-sm sm:text-base text-slate-200 max-w-2xl mx-auto mb-8">
+                Create your account or sign in to register students, configure sessions, and launch
+                real-time facial recognition attendance.
+              </p>
+              <div className="flex flex-col sm:flex-row items-center justify-center gap-3.5">
+                <Link href="/register" className="w-full sm:w-auto">
+                  <Button
+                    size="lg"
+                    className="w-full sm:w-auto bg-white text-[#070B18] hover:bg-slate-100 bg-none shadow-lg"
+                  >
+                    Get Started
+                    <ArrowRight className="h-4 w-4" />
+                  </Button>
+                </Link>
+                <Link href="/login" className="w-full sm:w-auto">
+                  <Button
+                    variant="outline"
+                    size="lg"
+                    className="w-full sm:w-auto border-white/30 text-white hover:bg-white/10"
+                  >
+                    Sign In
+                  </Button>
+                </Link>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      {/* Footer */}
+      <footer className="border-t border-slate-800/80 bg-[#0D1426] py-12 px-4 sm:px-6 lg:px-8">
+        <div className="max-w-7xl mx-auto">
+          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-8 mb-10">
+            <div className="space-y-3">
+              <BrandLogo />
+              <p className="text-xs sm:text-sm text-[#94A3B8] leading-relaxed">
+                AI-powered student attendance management system built with Next.js, Supabase, and
+                in-browser facial recognition.
+              </p>
+            </div>
+
             <div>
-              <h4 className="font-semibold text-gray-900 dark:text-white mb-4">Support</h4>
-              <ul className="space-y-2 text-sm text-gray-500 dark:text-gray-400">
-                <li><a href="#" className="hover:text-primary-600 transition-colors">Documentation</a></li>
-                <li><a href="#" className="hover:text-primary-600 transition-colors">API Reference</a></li>
-                <li><a href="#" className="hover:text-primary-600 transition-colors">Help Center</a></li>
-                <li><a href="#" className="hover:text-primary-600 transition-colors">Contact Us</a></li>
+              <h4 className="text-sm font-semibold text-[#F8FAFC] mb-3">Product</h4>
+              <ul className="space-y-2 text-sm text-[#94A3B8]">
+                <li>
+                  <a href="#features" className="hover:text-cyan-400 transition-colors">
+                    Features
+                  </a>
+                </li>
+                <li>
+                  <a href="#how-it-works" className="hover:text-cyan-400 transition-colors">
+                    How It Works
+                  </a>
+                </li>
+                <li>
+                  <a href="#about" className="hover:text-cyan-400 transition-colors">
+                    About
+                  </a>
+                </li>
               </ul>
             </div>
+
             <div>
-              <h4 className="font-semibold text-gray-900 dark:text-white mb-4">Contact</h4>
-              <ul className="space-y-2 text-sm text-gray-500 dark:text-gray-400">
-                <li className="flex items-center gap-2"><MapPin className="h-4 w-4" /> Campus Address</li>
-                <li className="flex items-center gap-2"><Phone className="h-4 w-4" /> +1 234 567 890</li>
-                <li className="flex items-center gap-2"><Mail className="h-4 w-4" /> info@facetrack.ai</li>
+              <h4 className="text-sm font-semibold text-[#F8FAFC] mb-3">Access & Support</h4>
+              <ul className="space-y-2 text-sm text-[#94A3B8]">
+                <li>
+                  <Link href="/login" className="hover:text-cyan-400 transition-colors">
+                    Sign In
+                  </Link>
+                </li>
+                <li>
+                  <Link href="/register" className="hover:text-cyan-400 transition-colors">
+                    Create Account
+                  </Link>
+                </li>
+                <li>
+                  <Link href="/forgot-password" className="hover:text-cyan-400 transition-colors">
+                    Reset Password
+                  </Link>
+                </li>
+                <li>
+                  <a href="#how-it-works" className="hover:text-cyan-400 transition-colors">
+                    Quick Start Guide
+                  </a>
+                </li>
+              </ul>
+            </div>
+
+            <div>
+              <h4 className="text-sm font-semibold text-[#F8FAFC] mb-3">Legal & Security</h4>
+              <ul className="space-y-2 text-sm text-[#94A3B8]">
+                <li>
+                  <Link href="/privacy" className="hover:text-cyan-400 transition-colors">
+                    Privacy Policy
+                  </Link>
+                </li>
+                <li>
+                  <Link href="/terms" className="hover:text-cyan-400 transition-colors">
+                    Terms of Service
+                  </Link>
+                </li>
+                <li>
+                  <a
+                    href="https://github.com/Eerla-Durga-Prasad/AI-Face-Recognization-System"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="hover:text-cyan-400 transition-colors"
+                  >
+                    Project Repository
+                  </a>
+                </li>
               </ul>
             </div>
           </div>
-          <div className="border-t border-gray-200 dark:border-gray-800 pt-8 flex flex-col sm:flex-row items-center justify-between gap-4">
-            <p className="text-sm text-gray-500 dark:text-gray-400">
-              © 2024 FaceTrack AI. All rights reserved.
-            </p>
-            <div className="flex items-center gap-6 text-sm text-gray-500 dark:text-gray-400">
-              <a href="#" className="hover:text-primary-600 transition-colors">Privacy Policy</a>
-              <a href="#" className="hover:text-primary-600 transition-colors">Terms of Service</a>
+
+          <div className="border-t border-slate-800 pt-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#94A3B8]">
+            <p>© {currentYear} FaceTrack AI. All rights reserved.</p>
+            <div className="flex items-center gap-6">
+              <Link href="/privacy" className="hover:text-white transition-colors">
+                Privacy Policy
+              </Link>
+              <Link href="/terms" className="hover:text-white transition-colors">
+                Terms of Service
+              </Link>
             </div>
           </div>
         </div>

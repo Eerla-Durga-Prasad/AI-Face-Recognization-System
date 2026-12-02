@@ -1,194 +1,427 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import DashboardLayout from "@/app/(dashboard)/dashboard-layout";
-import { Card } from "@/components/ui";
-import { Badge } from "@/components/ui";
+import { useState, useEffect, useCallback } from "react";
 import {
-  BarChart3,
   TrendingUp,
-  Users,
+  Activity,
   Calendar,
   Award,
-  AlertTriangle,
-  PieChart,
-  Activity,
+  RefreshCw,
+  BarChart3,
 } from "lucide-react";
+import { toast } from "sonner";
+import { apiFetch } from "@/lib/api-client";
+import { useAuth } from "@/context/AuthContext";
 import {
+  Card,
+  StatCard,
+  Button,
+  Input,
+  Select,
+  Skeleton,
+  EmptyState,
+  Badge,
+} from "@/components/ui";
+import {
+  ResponsiveContainer,
   AreaChart,
   Area,
+  BarChart,
+  Bar,
+  PieChart,
+  Pie,
+  Cell,
   XAxis,
   YAxis,
   CartesianGrid,
   Tooltip,
-  ResponsiveContainer,
-  BarChart,
-  Bar,
-  PieChart as RechartsPieChart,
-  Pie,
-  Cell,
-  RadialBarChart,
-  RadialBar,
-  Legend,
 } from "recharts";
+import type { Department } from "@/types";
 
-const COLORS = ["#8b5cf6", "#d946ef", "#0ea5e9", "#10b981", "#f59e0b", "#3b82f6"];
+const STATUS_COLORS = ["#10B981", "#F59E0B", "#EF4444", "#06B6D4"];
 
 export default function AnalyticsPage() {
+  const { profile } = useAuth();
+  const isStaff = profile?.role !== "student";
+
+  const today = new Date().toISOString().split("T")[0];
+  const defaultStart = new Date(Date.now() - 29 * 86400000)
+    .toISOString()
+    .split("T")[0];
+
+  const [startDate, setStartDate] = useState(defaultStart);
+  const [endDate, setEndDate] = useState(today);
+  const [departmentId, setDepartmentId] = useState("");
+  const [departments, setDepartments] = useState<Department[]>([]);
   const [analytics, setAnalytics] = useState<any>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const loadAnalytics = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const params = new URLSearchParams({ startDate, endDate });
+      if (departmentId) params.set("departmentId", departmentId);
+      const res = await apiFetch<any>(`/api/analytics?${params.toString()}`);
+      if (!res.ok) {
+        setError(res.data.error || "Failed to load analytics");
+        toast.error(res.data.error || "Failed to load analytics");
+        return;
+      }
+      setAnalytics(res.data.data);
+    } finally {
+      setLoading(false);
+    }
+  }, [startDate, endDate, departmentId]);
 
   useEffect(() => {
-    const mockData = {
-      weekly: [
-        { day: "Mon", present: 120, absent: 15, late: 5 },
-        { day: "Tue", present: 115, absent: 18, late: 3 },
-        { day: "Wed", present: 125, absent: 10, late: 7 },
-        { day: "Thu", present: 118, absent: 20, late: 4 },
-        { day: "Fri", present: 122, absent: 12, late: 6 },
-      ],
-      monthly: [
-        { week: "Week 1", present: 85, absent: 15 },
-        { week: "Week 2", present: 88, absent: 12 },
-        { week: "Week 3", present: 82, absent: 18 },
-        { week: "Week 4", present: 90, absent: 10 },
-      ],
-      department: [
-        { name: "CSE", value: 400, fill: "#8b5cf6" },
-        { name: "ECE", value: 300, fill: "#d946ef" },
-        { name: "ME", value: 250, fill: "#f59e0b" },
-        { name: "CE", value: 200, fill: "#10b981" },
-        { name: "EEE", value: 150, fill: "#ef4444" },
-        { name: "AIML", value: 350, fill: "#3b82f6" },
-        { name: "DS", value: 280, fill: "#ec4899" },
-      ],
-      hourly: [
-        { time: "9:00", records: 45 },
-        { time: "10:00", records: 78 },
-        { time: "11:00", records: 92 },
-        { time: "12:00", records: 65 },
-        { time: "13:00", records: 30 },
-      ],
-    };
-    setAnalytics(mockData);
-  }, []);
+    loadAnalytics();
+  }, [loadAnalytics]);
 
-  if (!analytics) {
-    return (
-      <div className="flex items-center justify-center h-96">
-        <div className="w-10 h-10 border-2 border-violet-500 border-t-transparent rounded-full animate-spin" />
-      </div>
-    );
-  }
+  useEffect(() => {
+    if (isStaff) {
+      apiFetch<Department[]>("/api/departments").then((r) => {
+        if (r.ok && Array.isArray(r.data.data)) setDepartments(r.data.data);
+      });
+    }
+  }, [isStaff]);
+
+  const summary = analytics?.summary || {
+    totalRecords: 0,
+    presentCount: 0,
+    absentCount: 0,
+    lateCount: 0,
+    excusedCount: 0,
+    avgAttendancePercentage: 0,
+    peakHour: "N/A",
+    topDepartment: "N/A",
+  };
+
+  const pieData = [
+    { name: "Present", value: summary.presentCount },
+    { name: "Late", value: summary.lateCount },
+    { name: "Absent", value: summary.absentCount },
+    { name: "Excused", value: summary.excusedCount },
+  ].filter((d) => d.value > 0);
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-3xl font-bold text-white">Analytics</h1>
-        <p className="text-gray-400 mt-1">Deep insights into attendance patterns and trends</p>
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div>
+          <h1 className="text-2xl sm:text-3xl font-bold text-[#F8FAFC]">
+            Attendance Analytics
+          </h1>
+          <p className="text-sm text-[#94A3B8] mt-1">
+            Database-backed insights across daily, weekly, monthly, and department metrics
+          </p>
+        </div>
+        <Button variant="secondary" size="sm" onClick={loadAnalytics}>
+          <RefreshCw className="h-4 w-4" />
+          Refresh
+        </Button>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-        <Card className="p-6 bg-white/[0.03] border-white/5 backdrop-blur-sm">
-          <div className="flex items-center gap-4">
-            <div className="p-3 rounded-xl bg-violet-500/10 text-violet-400">
-              <TrendingUp className="h-6 w-6" />
-            </div>
-            <div>
-              <p className="text-sm text-gray-500">Avg Attendance</p>
-              <p className="text-2xl font-bold text-white">87.5%</p>
-            </div>
-          </div>
-        </Card>
-        <Card className="p-6 bg-white/[0.03] border-white/5 backdrop-blur-sm">
-          <div className="flex items-center gap-4">
-            <div className="p-3 rounded-xl bg-emerald-500/10 text-emerald-400">
-              <Activity className="h-6 w-6" />
-            </div>
-            <div>
-              <p className="text-sm text-gray-500">Peak Hour</p>
-              <p className="text-2xl font-bold text-white">11:00 AM</p>
-            </div>
-          </div>
-        </Card>
-        <Card className="p-6 bg-white/[0.03] border-white/5 backdrop-blur-sm">
-          <div className="flex items-center gap-4">
-            <div className="p-3 rounded-xl bg-amber-500/10 text-amber-400">
-              <Calendar className="h-6 w-6" />
-            </div>
-            <div>
-              <p className="text-sm text-gray-500">Total Records</p>
-              <p className="text-2xl font-bold text-white">12,458</p>
-            </div>
-          </div>
-        </Card>
-        <Card className="p-6 bg-white/[0.03] border-white/5 backdrop-blur-sm">
-          <div className="flex items-center gap-4">
-            <div className="p-3 rounded-xl bg-rose-500/10 text-rose-400">
-              <Award className="h-6 w-6" />
-            </div>
-            <div>
-              <p className="text-sm text-gray-500">Top Dept</p>
-              <p className="text-2xl font-bold text-white">CSE / AIML / DS</p>
-            </div>
-          </div>
-        </Card>
-      </div>
-
-      <div className="grid lg:grid-cols-2 gap-6">
-        <Card className="p-6 bg-white/[0.03] border-white/5 backdrop-blur-sm">
-          <h3 className="text-lg font-semibold text-white mb-4">Weekly Attendance Trends</h3>
-          <ResponsiveContainer width="100%" height={300}>
-            <AreaChart data={analytics.weekly}>
-              <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.05)" />
-              <XAxis dataKey="day" className="text-xs text-gray-500" />
-              <YAxis className="text-xs text-gray-500" />
-              <Tooltip contentStyle={{ background: "rgba(13,13,26,0.95)", borderRadius: "12px", border: "1px solid rgba(255,255,255,0.1)", color: "#fff" }} />
-              <Area type="monotone" dataKey="present" stroke="#8b5cf6" fill="#8b5cf6" fillOpacity={0.3} />
-              <Area type="monotone" dataKey="absent" stroke="#ef4444" fill="#ef4444" fillOpacity={0.3} />
-            </AreaChart>
-          </ResponsiveContainer>
-        </Card>
-
-        <Card className="p-6 bg-white/[0.03] border-white/5 backdrop-blur-sm">
-          <h3 className="text-lg font-semibold text-white mb-4">Monthly Performance</h3>
-          <ResponsiveContainer width="100%" height={300}>
-            <BarChart data={analytics.monthly}>
-              <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.05)" />
-              <XAxis dataKey="week" className="text-xs text-gray-500" />
-              <YAxis className="text-xs text-gray-500" />
-              <Tooltip contentStyle={{ background: "rgba(13,13,26,0.95)", borderRadius: "12px", border: "1px solid rgba(255,255,255,0.1)", color: "#fff" }} />
-              <Bar dataKey="present" fill="#8b5cf6" radius={[4, 4, 0, 0]} />
-              <Bar dataKey="absent" fill="#ef4444" radius={[4, 4, 0, 0]} />
-            </BarChart>
-          </ResponsiveContainer>
-        </Card>
-
-        <Card className="p-6 bg-white/[0.03] border-white/5 backdrop-blur-sm">
-          <h3 className="text-lg font-semibold text-white mb-4">Department Distribution</h3>
-          <ResponsiveContainer width="100%" height={300}>
-            <RechartsPieChart>
-              <Pie data={analytics.department} cx="50%" cy="50%" outerRadius={100} fill="#8884d8" dataKey="value" label={({ name, percent }: any) => `${name}: ${((percent ?? 0) * 100).toFixed(0)}%`} />
-              {analytics.department.map((entry: any, index: number) => (
-                <Cell key={`cell-${index}`} fill={entry.fill} />
+      {/* Filters */}
+      <Card className="p-4">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <Input
+            label="From Date"
+            type="date"
+            value={startDate}
+            onChange={(e) => setStartDate(e.target.value)}
+          />
+          <Input
+            label="To Date"
+            type="date"
+            value={endDate}
+            onChange={(e) => setEndDate(e.target.value)}
+          />
+          {isStaff && (
+            <Select
+              label="Department"
+              value={departmentId}
+              onChange={(e) => setDepartmentId(e.target.value)}
+            >
+              <option value="">All Departments</option>
+              {departments.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.name} ({d.code})
+                </option>
               ))}
-              <Tooltip contentStyle={{ background: "rgba(13,13,26,0.95)", borderRadius: "12px", border: "1px solid rgba(255,255,255,0.1)", color: "#fff" }} />
-            </RechartsPieChart>
-          </ResponsiveContainer>
-        </Card>
+            </Select>
+          )}
+        </div>
+      </Card>
 
-        <Card className="p-6 bg-white/[0.03] border-white/5 backdrop-blur-sm">
-          <h3 className="text-lg font-semibold text-white mb-4">Peak Hours</h3>
-          <ResponsiveContainer width="100%" height={300}>
-            <BarChart data={analytics.hourly}>
-              <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.05)" />
-              <XAxis dataKey="time" className="text-xs text-gray-500" />
-              <YAxis className="text-xs text-gray-500" />
-              <Tooltip contentStyle={{ background: "rgba(13,13,26,0.95)", borderRadius: "12px", border: "1px solid rgba(255,255,255,0.1)", color: "#fff" }} />
-              <Bar dataKey="records" fill="#d946ef" radius={[4, 4, 0, 0]} />
-            </BarChart>
-          </ResponsiveContainer>
+      {loading ? (
+        <div className="space-y-6">
+          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            {[1, 2, 3, 4].map((i) => (
+              <Skeleton key={i} className="h-28" />
+            ))}
+          </div>
+          <div className="grid lg:grid-cols-2 gap-6">
+            <Skeleton className="h-72" />
+            <Skeleton className="h-72" />
+          </div>
+        </div>
+      ) : error ? (
+        <Card className="p-8 text-center space-y-3">
+          <p className="text-sm text-red-300">{error}</p>
+          <Button size="sm" variant="secondary" onClick={loadAnalytics}>
+            Retry
+          </Button>
         </Card>
-      </div>
+      ) : (
+        <>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <StatCard
+              title="Attendance Percentage"
+              value={`${summary.avgAttendancePercentage}%`}
+              subtitle="Present + Late over total records"
+              icon={<TrendingUp className="h-5 w-5" />}
+              color="purple"
+            />
+            <StatCard
+              title="Peak Check-In Hour"
+              value={summary.peakHour}
+              subtitle="Highest recorded volume"
+              icon={<Activity className="h-5 w-5" />}
+              color="cyan"
+            />
+            <StatCard
+              title="Total Records"
+              value={summary.totalRecords}
+              subtitle={`${summary.presentCount} present, ${summary.absentCount} absent`}
+              icon={<Calendar className="h-5 w-5" />}
+              color="blue"
+            />
+            <StatCard
+              title="Top Department"
+              value={summary.topDepartment}
+              subtitle="Highest attendance rate"
+              icon={<Award className="h-5 w-5" />}
+              color="green"
+            />
+          </div>
+
+          {summary.totalRecords === 0 ? (
+            <Card>
+              <EmptyState
+                icon={<BarChart3 className="h-8 w-8" />}
+                title="No attendance records in selected date range"
+                description="Mark attendance via Live Face Scanner or Manual Entry to populate daily, weekly, and monthly analytics."
+              />
+            </Card>
+          ) : (
+            <div className="grid lg:grid-cols-2 gap-6">
+              {/* Daily Trend */}
+              <Card>
+                <h2 className="text-base sm:text-lg font-semibold text-white mb-4">
+                  Daily Attendance Trend
+                </h2>
+                <div className="h-72 w-full">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <AreaChart data={analytics.daily}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.1)" />
+                      <XAxis dataKey="label" tick={{ fill: "#94A3B8", fontSize: 11 }} />
+                      <YAxis tick={{ fill: "#94A3B8", fontSize: 11 }} allowDecimals={false} />
+                      <Tooltip
+                        contentStyle={{
+                          backgroundColor: "#0D1426",
+                          borderColor: "rgba(148,163,184,0.2)",
+                          borderRadius: "12px",
+                          color: "#F8FAFC",
+                        }}
+                      />
+                      <Area
+                        type="monotone"
+                        dataKey="present"
+                        name="Present"
+                        stroke="#10B981"
+                        fill="#10B981"
+                        fillOpacity={0.25}
+                      />
+                      <Area
+                        type="monotone"
+                        dataKey="late"
+                        name="Late"
+                        stroke="#F59E0B"
+                        fill="#F59E0B"
+                        fillOpacity={0.2}
+                      />
+                      <Area
+                        type="monotone"
+                        dataKey="absent"
+                        name="Absent"
+                        stroke="#EF4444"
+                        fill="#EF4444"
+                        fillOpacity={0.2}
+                      />
+                    </AreaChart>
+                  </ResponsiveContainer>
+                </div>
+              </Card>
+
+              {/* Weekly Comparison */}
+              <Card>
+                <h2 className="text-base sm:text-lg font-semibold text-white mb-4">
+                  Weekly Present vs Absent
+                </h2>
+                <div className="h-72 w-full">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={analytics.weekly}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.1)" />
+                      <XAxis dataKey="week" tick={{ fill: "#94A3B8", fontSize: 11 }} />
+                      <YAxis tick={{ fill: "#94A3B8", fontSize: 11 }} allowDecimals={false} />
+                      <Tooltip
+                        contentStyle={{
+                          backgroundColor: "#0D1426",
+                          borderColor: "rgba(148,163,184,0.2)",
+                          borderRadius: "12px",
+                          color: "#F8FAFC",
+                        }}
+                      />
+                      <Bar dataKey="present" name="Present" fill="#2563EB" radius={[4, 4, 0, 0]} />
+                      <Bar dataKey="absent" name="Absent" fill="#EF4444" radius={[4, 4, 0, 0]} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              </Card>
+
+              {/* Monthly Trend */}
+              <Card>
+                <h2 className="text-base sm:text-lg font-semibold text-white mb-4">
+                  Monthly Attendance %
+                </h2>
+                <div className="h-72 w-full">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={analytics.monthly}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.1)" />
+                      <XAxis dataKey="month" tick={{ fill: "#94A3B8", fontSize: 11 }} />
+                      <YAxis tick={{ fill: "#94A3B8", fontSize: 11 }} domain={[0, 100]} />
+                      <Tooltip
+                        contentStyle={{
+                          backgroundColor: "#0D1426",
+                          borderColor: "rgba(148,163,184,0.2)",
+                          borderRadius: "12px",
+                          color: "#F8FAFC",
+                        }}
+                      />
+                      <Bar
+                        dataKey="percentage"
+                        name="Attendance %"
+                        fill="#8B5CF6"
+                        radius={[4, 4, 0, 0]}
+                      />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              </Card>
+
+              {/* Present vs Absent Pie + Hourly */}
+              <Card className="grid sm:grid-cols-2 gap-4 items-center">
+                <div>
+                  <h2 className="text-base font-semibold text-white mb-2">
+                    Status Breakdown
+                  </h2>
+                  <div className="h-56 w-full">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <PieChart>
+                        <Pie
+                          data={pieData}
+                          dataKey="value"
+                          nameKey="name"
+                          cx="50%"
+                          cy="50%"
+                          innerRadius={45}
+                          outerRadius={72}
+                        >
+                          {pieData.map((d, i) => (
+                            <Cell
+                              key={d.name}
+                              fill={STATUS_COLORS[i % STATUS_COLORS.length]}
+                            />
+                          ))}
+                        </Pie>
+                        <Tooltip
+                          contentStyle={{
+                            backgroundColor: "#0D1426",
+                            borderColor: "rgba(148,163,184,0.2)",
+                            borderRadius: "12px",
+                            color: "#F8FAFC",
+                          }}
+                        />
+                      </PieChart>
+                    </ResponsiveContainer>
+                  </div>
+                </div>
+
+                <div>
+                  <h2 className="text-base font-semibold text-white mb-2">
+                    Peak Check-In Hours
+                  </h2>
+                  <div className="h-56 w-full">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart data={analytics.hourly}>
+                        <XAxis dataKey="time" tick={{ fill: "#94A3B8", fontSize: 10 }} />
+                        <YAxis tick={{ fill: "#94A3B8", fontSize: 10 }} allowDecimals={false} />
+                        <Tooltip
+                          contentStyle={{
+                            backgroundColor: "#0D1426",
+                            borderColor: "rgba(148,163,184,0.2)",
+                            borderRadius: "12px",
+                            color: "#F8FAFC",
+                          }}
+                        />
+                        <Bar dataKey="records" name="Scans" fill="#06B6D4" radius={[4, 4, 0, 0]} />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                </div>
+              </Card>
+            </div>
+          )}
+
+          {/* Student Breakdown */}
+          {analytics?.studentBreakdown && analytics.studentBreakdown.length > 0 && (
+            <Card>
+              <h2 className="text-base sm:text-lg font-semibold text-white mb-4">
+                Student Attendance Percentages
+              </h2>
+              <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {analytics.studentBreakdown.map((st: any) => (
+                  <div
+                    key={st.id}
+                    className="p-3.5 rounded-xl bg-[#0D1426] border border-slate-800 flex items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-white truncate">
+                        {st.name}
+                      </p>
+                      <p className="text-xs text-[#94A3B8]">
+                        {st.rollNumber} • {st.present}/{st.total} sessions
+                      </p>
+                    </div>
+                    <Badge
+                      variant={
+                        st.percentage >= 85
+                          ? "success"
+                          : st.percentage >= 75
+                          ? "warning"
+                          : "error"
+                      }
+                    >
+                      {st.percentage}%
+                    </Badge>
+                  </div>
+                ))}
+              </div>
+            </Card>
+          )}
+        </>
+      )}
     </div>
   );
 }

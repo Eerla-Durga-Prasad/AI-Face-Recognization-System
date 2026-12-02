@@ -14,11 +14,9 @@ export const getSupabaseBrowserClient = (): SupabaseClient => {
   const rawUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL || "").trim();
   const rawAnonKey = (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "").trim();
   const supabaseUrl = rawUrl.replace(/\/+$/, "");
-  const supabaseAnonKey = rawAnonKey;
 
-  // Use fallback values during build/SSR if env is not yet populated to prevent createClient from throwing
   const url = supabaseUrl || "https://placeholder.supabase.co";
-  const key = supabaseAnonKey || "placeholder-anon-key";
+  const key = rawAnonKey || "placeholder-anon-key";
 
   browserClientInstance = createClient(url, key, {
     auth: {
@@ -32,15 +30,23 @@ export const getSupabaseBrowserClient = (): SupabaseClient => {
 };
 
 /**
+ * Retrieves current session access token on the client for authenticated API requests.
+ */
+export async function getAccessToken(): Promise<string | null> {
+  if (typeof window === "undefined") return null;
+  const client = getSupabaseBrowserClient();
+  const { data } = await client.auth.getSession();
+  return data.session?.access_token ?? null;
+}
+
+/**
  * Proxy wrapper so existing `import { supabase } from "@/lib/supabase"` continues
  * to work without executing createClient() at module load time.
  */
 export const supabase = new Proxy({} as SupabaseClient, {
   get(_target, prop) {
     const client = getSupabaseBrowserClient();
-    const value = (client as any)[prop];
+    const value = (client as unknown as Record<string | symbol, unknown>)[prop];
     return typeof value === "function" ? value.bind(client) : value;
   },
 });
-
-export { getServiceRoleClient } from "./supabase-server";

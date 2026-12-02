@@ -1,244 +1,724 @@
 "use client";
 
-import { useState, useRef, useEffect } from "react";
-import { Button } from "@/components/ui";
-import { Card } from "@/components/ui";
-import { Badge } from "@/components/ui";
-import { Input } from "@/components/ui";
+import { Suspense, useState, useEffect, useCallback } from "react";
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import {
-  Camera,
-  CameraOff,
-  UserCheck,
-  UserX,
-  Loader2,
-  AlertTriangle,
-  CheckCircle,
+  CalendarCheck,
+  Search,
+  RefreshCw,
   Download,
-  Video,
-  UserPlus,
+  Edit,
+  Plus,
+  ScanFace,
+  Trash2,
 } from "lucide-react";
 import { toast } from "sonner";
+import { apiFetch } from "@/lib/api-client";
+import { useAuth } from "@/context/AuthContext";
+import { supabase } from "@/lib/supabase";
+import { downloadCSV, formatDate } from "@/lib/utils";
+import {
+  Button,
+  Card,
+  Badge,
+  StatCard,
+  Input,
+  Select,
+  Modal,
+  ConfirmDialog,
+  EmptyState,
+  Skeleton,
+} from "@/components/ui";
+import type { AttendanceStatus, Department, Student, Subject } from "@/types";
 
-export default function AttendancePage() {
-  const videoRef = useRef<HTMLVideoElement>(null);
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const [isStreaming, setIsStreaming] = useState(false);
-  const [scanning, setScanning] = useState(false);
-  const [recognizedStudents, setRecognizedStudents] = useState<
-    Array<{ name: string; rollNumber: string; confidence: number; status: string }>
-  >([]);
-  const [currentSubject, setCurrentSubject] = useState("");
-  const [currentClass, setCurrentClass] = useState("");
+type DatePreset = "today" | "yesterday" | "week" | "month" | "custom";
 
-  const startCamera = async () => {
+function getRangeForPreset(preset: DatePreset): { start: string; end: string } {
+  const now = new Date();
+  const toISO = (d: Date) => d.toISOString().split("T")[0];
+  const today = toISO(now);
+
+  if (preset === "today") return { start: today, end: today };
+  if (preset === "yesterday") {
+    const y = new Date(now);
+    y.setDate(y.getDate() - 1);
+    const yStr = toISO(y);
+    return { start: yStr, end: yStr };
+  }
+  if (preset === "week") {
+    const w = new Date(now);
+    w.setDate(w.getDate() - 6);
+    return { start: toISO(w), end: today };
+  }
+  const m = new Date(now);
+  m.setDate(1);
+  return { start: toISO(m), end: today };
+}
+
+function AttendanceContent() {
+  const searchParams = useSearchParams();
+  const { profile } = useAuth();
+  const role = profile?.role || "student";
+  const isStaff = role === "admin" || role === "teacher";
+  const isAdmin = role === "admin";
+
+  const initialRange = getRangeForPreset("month");
+  const [preset, setPreset] = useState<DatePreset>("month");
+  const [startDate, setStartDate] = useState(initialRange.start);
+  const [endDate, setEndDate] = useState(initialRange.end);
+  const [departmentId, setDepartmentId] = useState("");
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [searchQuery, setSearchQuery] = useState(searchParams.get("q") || "");
+
+  const [records, setRecords] = useState<any[]>([]);
+  const [summary, setSummary] = useState({
+    total: 0,
+    present: 0,
+    late: 0,
+    absent: 0,
+    excused: 0,
+    percentage: 0,
+  });
+  const [departments, setDepartments] = useState<Department[]>([]);
+  const [students, setStudents] = useState<Student[]>([]);
+  const [subjects, setSubjects] = useState<Subject[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  const [correctTarget, setCorrectTarget] = useState<any | null>(null);
+  const [manualOpen, setManualOpen] = useState(false);
+  const [deleteId, setDeleteId] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
+  const applyPreset = (next: DatePreset) => {
+    setPreset(next);
+    if (next !== "custom") {
+      const r = getRangeForPreset(next);
+      setStartDate(r.start);
+      setEndDate(r.end);
+    }
+  };
+
+  const loadAttendance = useCallback(async () => {
+    setLoading(true);
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: "user", width: 640, height: 480 },
-      });
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        setIsStreaming(true);
-        toast.success("Camera started successfully");
+      const params = new URLSearchParams();
+      if (startDate) params.set("startDate", startDate);
+      if (endDate) params.set("endDate", endDate);
+      if (departmentId) params.set("departmentId", departmentId);
+      if (statusFilter !== "all") params.set("status", statusFilter);
+      if (searchQuery.trim()) params.set("search", searchQuery.trim());
+
+      const res = await apiFetch<any>(`/api/mark-attendance?${params.toString()}`);
+      if (res.ok) {
+        setRecords(res.data.data || []);
+        if ((res.data as any).summary) {
+          setSummary((res.data as any).summary);
+        }
+      } else {
+        toast.error(res.data.error || "Failed to load attendance records");
       }
-    } catch (error) {
-      console.error("Error accessing camera:", error);
-      toast.error("Could not access camera. Please check permissions.");
+    } finally {
+      setLoading(false);
     }
-  };
+  }, [startDate, endDate, departmentId, statusFilter, searchQuery]);
 
-  const stopCamera = () => {
-    if (videoRef.current?.srcObject) {
-      const tracks = (videoRef.current.srcObject as MediaStream).getTracks();
-      tracks.forEach((track) => track.stop());
-      videoRef.current.srcObject = null;
-      setIsStreaming(false);
-      setScanning(false);
-      toast.info("Camera stopped");
+  useEffect(() => {
+    loadAttendance();
+  }, [loadAttendance]);
+
+  useEffect(() => {
+    apiFetch<Department[]>("/api/departments").then((r) => {
+      if (r.ok && Array.isArray(r.data.data)) setDepartments(r.data.data);
+    });
+    if (isStaff) {
+      apiFetch<Student[]>("/api/students").then((r) => {
+        if (r.ok && Array.isArray(r.data.data)) setStudents(r.data.data);
+      });
+      apiFetch<Subject[]>("/api/subjects").then((r) => {
+        if (r.ok && Array.isArray(r.data.data)) setSubjects(r.data.data);
+      });
     }
-  };
+  }, [isStaff]);
 
-  const startScanning = () => {
-    if (!isStreaming) {
-      toast.error("Please start the camera first");
+  useEffect(() => {
+    const channel = supabase
+      .channel("attendance-page-realtime")
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "attendance" },
+        () => {
+          loadAttendance();
+        }
+      )
+      .subscribe();
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [loadAttendance]);
+
+  const handleExport = () => {
+    if (records.length === 0) {
+      toast.info("No records to export");
       return;
     }
-    setScanning(true);
-    toast.info("Scanning for faces...");
-
-    const interval = setInterval(() => {
-      const mockStudents = [
-        { name: "John Doe", rollNumber: "CS2024001", confidence: 0.95, status: "present" },
-        { name: "Jane Smith", rollNumber: "CS2024002", confidence: 0.92, status: "present" },
-        { name: "Bob Johnson", rollNumber: "CS2024003", confidence: 0.89, status: "present" },
-      ];
-      const randomStudent = mockStudents[Math.floor(Math.random() * mockStudents.length)];
-
-      setRecognizedStudents((prev) => {
-        const exists = prev.find((s) => s.rollNumber === randomStudent.rollNumber);
-        if (!exists) {
-          toast.success(`${randomStudent.name} — Attendance Marked ✅`);
-          return [...prev, randomStudent];
-        }
-        return prev;
-      });
-    }, 2000);
-
-    return () => clearInterval(interval);
+    downloadCSV(
+      records.map((r) => ({
+        StudentName: r.students?.display_name || "Unknown",
+        RollNumber: r.students?.roll_number || "N/A",
+        RegistrationNumber: r.students?.registration_number || "-",
+        Date: r.date,
+        Time: r.time,
+        Department: r.students?.departments?.name || "Unassigned",
+        Subject: r.subjects?.name || "General",
+        Class: r.classes?.name || "-",
+        Status: r.status,
+        Method: r.recognition_method || (r.confidence_score ? "face_recognition" : "manual"),
+        Confidence: r.confidence_score ? `${Math.round(r.confidence_score)}%` : "-",
+      })),
+      `attendance-${startDate}-to-${endDate}`
+    );
+    toast.success("Attendance CSV exported");
   };
 
-  const stopScanning = () => {
-    setScanning(false);
-    toast.info("Scanning stopped");
-  };
-
-  const exportAttendance = () => {
-    const csv = [
-      "Name,Roll Number,Status,Confidence",
-      ...recognizedStudents.map(
-        (s) => `${s.name},${s.rollNumber},${s.status},${(s.confidence * 100).toFixed(1)}%`
-      ),
-    ].join("\n");
-
-    const blob = new Blob([csv], { type: "text/csv" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `attendance-${new Date().toISOString().split("T")[0]}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
-    toast.success("Attendance exported");
+  const handleDelete = async () => {
+    if (!deleteId) return;
+    setDeleting(true);
+    try {
+      const res = await apiFetch(
+        `/api/mark-attendance?id=${encodeURIComponent(deleteId)}`,
+        { method: "DELETE" }
+      );
+      if (!res.ok) {
+        toast.error(res.data.error || "Delete failed");
+        return;
+      }
+      toast.success("Attendance record removed");
+      setDeleteId(null);
+      loadAttendance();
+    } finally {
+      setDeleting(false);
+    }
   };
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-3xl font-bold text-white">Attendance Scanner</h1>
-        <p className="text-gray-400 mt-1">
-          Start the camera to scan and mark attendance automatically
-        </p>
-      </div>
-
-      <div className="grid lg:grid-cols-3 gap-6">
-        <div className="lg:col-span-2 space-y-4">
-          <Card className="p-6 bg-white/[0.03] border-white/5 backdrop-blur-sm">
-            <div className="flex items-center justify-between mb-4">
-              <div className="flex items-center gap-3">
-                <div className={`w-3 h-3 rounded-full ${isStreaming ? "bg-emerald-500 animate-pulse" : "bg-gray-600"}`} />
-                <span className="text-sm font-medium text-gray-300">
-                  {isStreaming ? "Camera Active" : "Camera Offline"}
-                </span>
-              </div>
-              {scanning && (
-                <Badge variant="info" className="bg-violet-500/10 text-violet-300 border-violet-500/20">
-                  Scanning...
-                </Badge>
-              )}
-            </div>
-
-            <div className="relative aspect-video bg-gray-950 rounded-2xl overflow-hidden border border-white/5">
-              <video
-                ref={videoRef}
-                autoPlay
-                playsInline
-                muted
-                className={`w-full h-full object-cover ${isStreaming ? "opacity-100" : "opacity-0"} transition-opacity duration-500`}
-              />
-              {!isStreaming && (
-                <div className="absolute inset-0 flex flex-col items-center justify-center">
-                  <Video className="h-16 w-16 text-gray-600 mb-4" />
-                  <p className="text-gray-400">Camera not started</p>
-                </div>
-              )}
-              {isStreaming && !scanning && (
-                <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                  <div className="w-48 h-48 border-2 border-violet-500/30 rounded-full animate-pulse" />
-                </div>
-              )}
-              <canvas ref={canvasRef} className="hidden" />
-            </div>
-
-            <div className="flex items-center gap-3 mt-4">
-              {!isStreaming ? (
-                <Button onClick={startCamera} className="flex-1 flex items-center justify-center gap-2">
-                  <Camera className="h-5 w-5" />
-                  Start Camera
-                </Button>
-              ) : (
-                <>
-                  {!scanning ? (
-                    <Button onClick={startScanning} className="flex-1 flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700">
-                      <UserCheck className="h-5 w-5" />
-                      Start Scanning
-                    </Button>
-                  ) : (
-                    <Button onClick={stopScanning} variant="secondary" className="flex-1 flex items-center justify-center gap-2">
-                      <UserX className="h-5 w-5" />
-                      Stop Scanning
-                    </Button>
-                  )}
-                  <Button onClick={stopCamera} variant="danger">
-                    <CameraOff className="h-5 w-5" />
-                  </Button>
-                </>
-              )}
-            </div>
-          </Card>
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div>
+          <h1 className="text-2xl sm:text-3xl font-bold text-[#F8FAFC]">
+            {role === "student" ? "My Attendance History" : "Attendance Management"}
+          </h1>
+          <p className="text-sm text-[#94A3B8] mt-1">
+            Track, filter, verify, and audit attendance records across sessions
+          </p>
         </div>
-
-        <div className="space-y-4">
-          <Card className="p-6 bg-white/[0.03] border-white/5 backdrop-blur-sm">
-            <h3 className="font-semibold text-white mb-4">Session Details</h3>
-            <div className="space-y-4">
-              <Input label="Subject" placeholder="e.g., Data Structures" value={currentSubject} onChange={(e) => setCurrentSubject(e.target.value)} />
-              <Input label="Class" placeholder="e.g., CSE A, AIML B" value={currentClass} onChange={(e) => setCurrentClass(e.target.value)} />
-              <div className="grid grid-cols-3 gap-2 text-center">
-                <div className="p-3 rounded-xl bg-violet-500/10 border border-violet-500/20">
-                  <p className="text-2xl font-bold text-violet-400">{recognizedStudents.length}</p>
-                  <p className="text-xs text-gray-500">Scanned</p>
-                </div>
-                <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20">
-                  <p className="text-2xl font-bold text-emerald-400">
-                    {recognizedStudents.filter((s) => s.status === "present").length}
-                  </p>
-                  <p className="text-xs text-gray-500">Present</p>
-                </div>
-                <div className="p-3 rounded-xl bg-gray-500/10 border border-gray-500/20">
-                  <p className="text-2xl font-bold text-gray-400">
-                    {recognizedStudents.filter((s) => s.status === "absent").length}
-                  </p>
-                  <p className="text-xs text-gray-500">Absent</p>
-                </div>
-              </div>
-              <Button onClick={exportAttendance} variant="outline" className="w-full border-white/10 text-gray-300 hover:text-white" disabled={recognizedStudents.length === 0}>
-                <Download className="h-4 w-4 mr-2" />
-                Export CSV
+        <div className="flex flex-wrap gap-2">
+          <Button variant="secondary" size="sm" onClick={loadAttendance}>
+            <RefreshCw className="h-4 w-4" />
+            Refresh
+          </Button>
+          <Button variant="outline" size="sm" onClick={handleExport}>
+            <Download className="h-4 w-4" />
+            Export CSV
+          </Button>
+          {isStaff && (
+            <>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => setManualOpen(true)}
+              >
+                <Plus className="h-4 w-4" />
+                Manual Entry
               </Button>
-            </div>
-          </Card>
-
-          <Card className="p-6 bg-white/[0.03] border-white/5 backdrop-blur-sm">
-            <h3 className="font-semibold text-white mb-4">Recent Scans</h3>
-            <div className="space-y-3">
-              {recognizedStudents.length === 0 ? (
-                <p className="text-sm text-gray-500 text-center py-4">No students scanned yet</p>
-              ) : (
-                recognizedStudents.slice(-5).reverse().map((student, index) => (
-                  <div key={index} className="flex items-center justify-between p-3 rounded-xl bg-white/[0.02] border border-white/5">
-                    <div>
-                      <p className="font-medium text-sm text-white">{student.name}</p>
-                      <p className="text-xs text-gray-500">{student.rollNumber}</p>
-                    </div>
-                    <div className="text-right">
-                      <CheckCircle className="h-5 w-5 text-emerald-400 mx-auto" />
-                      <span className="text-xs text-gray-500">{(student.confidence * 100).toFixed(0)}%</span>
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          </Card>
+              <Link href="/face-recognition">
+                <Button size="sm">
+                  <ScanFace className="h-4 w-4" />
+                  Live Scanner
+                </Button>
+              </Link>
+            </>
+          )}
         </div>
       </div>
+
+      {/* Summary KPIs */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <StatCard
+          title="Sessions Recorded"
+          value={summary.total}
+          icon={<CalendarCheck className="h-5 w-5" />}
+          color="blue"
+        />
+        <StatCard
+          title="Present / Late"
+          value={`${summary.present} / ${summary.late}`}
+          icon={<CalendarCheck className="h-5 w-5" />}
+          color="green"
+        />
+        <StatCard
+          title="Absent / Excused"
+          value={`${summary.absent} / ${summary.excused}`}
+          icon={<CalendarCheck className="h-5 w-5" />}
+          color="red"
+        />
+        <StatCard
+          title="Attendance %"
+          value={`${summary.percentage}%`}
+          subtitle="(Present + Late) / Sessions"
+          icon={<CalendarCheck className="h-5 w-5" />}
+          color="purple"
+        />
+      </div>
+
+      {/* Filter Toolbar */}
+      <Card className="p-4 space-y-4">
+        <div className="flex flex-wrap gap-2">
+          {(
+            [
+              ["today", "Today"],
+              ["yesterday", "Yesterday"],
+              ["week", "This Week"],
+              ["month", "This Month"],
+              ["custom", "Custom Range"],
+            ] as Array<[DatePreset, string]>
+          ).map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() => applyPreset(key)}
+              className={`px-3 py-1.5 rounded-xl text-xs font-medium transition-colors cursor-pointer ${
+                preset === key
+                  ? "bg-blue-600/25 text-cyan-300 border border-cyan-500/40"
+                  : "bg-[#0D1426] text-[#94A3B8] border border-slate-800 hover:text-white"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+          <Input
+            placeholder="Search student or roll no..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            icon={<Search className="h-4 w-4" />}
+          />
+          <Input
+            type="date"
+            aria-label="Start date"
+            value={startDate}
+            onChange={(e) => {
+              setPreset("custom");
+              setStartDate(e.target.value);
+            }}
+          />
+          <Input
+            type="date"
+            aria-label="End date"
+            value={endDate}
+            onChange={(e) => {
+              setPreset("custom");
+              setEndDate(e.target.value);
+            }}
+          />
+          {isStaff && (
+            <Select
+              value={departmentId}
+              onChange={(e) => setDepartmentId(e.target.value)}
+              aria-label="Filter by department"
+            >
+              <option value="">All Departments</option>
+              {departments.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.name}
+                </option>
+              ))}
+            </Select>
+          )}
+          <Select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            aria-label="Filter by status"
+          >
+            <option value="all">All Statuses</option>
+            <option value="present">Present</option>
+            <option value="late">Late</option>
+            <option value="absent">Absent</option>
+            <option value="excused">Excused</option>
+          </Select>
+        </div>
+      </Card>
+
+      {/* Attendance Table */}
+      <Card className="p-0 overflow-hidden">
+        {loading ? (
+          <div className="p-6 space-y-3">
+            {[1, 2, 3, 4].map((i) => (
+              <Skeleton key={i} className="h-12 w-full" />
+            ))}
+          </div>
+        ) : records.length === 0 ? (
+          <EmptyState
+            icon={<CalendarCheck className="h-8 w-8" />}
+            title="No attendance records for this filter"
+            description="Adjust date range or filters, or start a live scan session to mark attendance."
+          />
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[820px]">
+              <thead className="bg-[#0D1426] border-b border-slate-800">
+                <tr>
+                  <th className="px-5 py-3.5 text-left text-xs font-semibold text-[#94A3B8] uppercase">
+                    Student Name
+                  </th>
+                  <th className="px-5 py-3.5 text-left text-xs font-semibold text-[#94A3B8] uppercase">
+                    Reg / Roll No
+                  </th>
+                  <th className="px-5 py-3.5 text-left text-xs font-semibold text-[#94A3B8] uppercase">
+                    Date & Time
+                  </th>
+                  <th className="px-5 py-3.5 text-left text-xs font-semibold text-[#94A3B8] uppercase">
+                    Department
+                  </th>
+                  <th className="px-5 py-3.5 text-left text-xs font-semibold text-[#94A3B8] uppercase">
+                    Class / Session
+                  </th>
+                  <th className="px-5 py-3.5 text-left text-xs font-semibold text-[#94A3B8] uppercase">
+                    Status
+                  </th>
+                  <th className="px-5 py-3.5 text-left text-xs font-semibold text-[#94A3B8] uppercase">
+                    Method
+                  </th>
+                  {isStaff && (
+                    <th className="px-5 py-3.5 text-right text-xs font-semibold text-[#94A3B8] uppercase">
+                      Actions
+                    </th>
+                  )}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/70 text-xs sm:text-sm">
+                {records.map((rec) => {
+                  const method =
+                    rec.recognition_method ||
+                    (rec.confidence_score ? "face_recognition" : "manual");
+                  return (
+                    <tr
+                      key={rec.id}
+                      className="hover:bg-white/[0.02] transition-colors"
+                    >
+                      <td className="px-5 py-3.5 font-medium text-white">
+                        {rec.students?.display_name || "Unknown"}
+                      </td>
+                      <td className="px-5 py-3.5 font-mono text-slate-300">
+                        {rec.students?.registration_number ||
+                          rec.students?.roll_number ||
+                          "-"}
+                      </td>
+                      <td className="px-5 py-3.5 text-slate-300">
+                        <p>{formatDate(rec.date)}</p>
+                        <p className="text-xs text-slate-500">{rec.time}</p>
+                      </td>
+                      <td className="px-5 py-3.5 text-slate-300">
+                        {rec.students?.departments?.code ||
+                          rec.students?.departments?.name ||
+                          "N/A"}
+                      </td>
+                      <td className="px-5 py-3.5 text-slate-300">
+                        <p>{rec.subjects?.name || "General"}</p>
+                        <p className="text-xs text-slate-500">
+                          {rec.classes?.name || "-"}
+                        </p>
+                      </td>
+                      <td className="px-5 py-3.5">
+                        <Badge
+                          variant={
+                            rec.status === "present"
+                              ? "success"
+                              : rec.status === "late"
+                              ? "warning"
+                              : rec.status === "absent"
+                              ? "error"
+                              : "info"
+                          }
+                          className="capitalize"
+                        >
+                          {rec.status}
+                        </Badge>
+                      </td>
+                      <td className="px-5 py-3.5">
+                        <span className="capitalize text-xs text-[#94A3B8]">
+                          {method.replace("_", " ")}
+                          {typeof rec.confidence_score === "number"
+                            ? ` (${Math.round(rec.confidence_score)}%)`
+                            : ""}
+                        </span>
+                      </td>
+                      {isStaff && (
+                        <td className="px-5 py-3.5 text-right">
+                          <div className="inline-flex items-center gap-1">
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              aria-label="Correct attendance"
+                              onClick={() => setCorrectTarget(rec)}
+                            >
+                              <Edit className="h-4 w-4" />
+                            </Button>
+                            {isAdmin && (
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                aria-label="Delete attendance record"
+                                onClick={() => setDeleteId(rec.id)}
+                              >
+                                <Trash2 className="h-4 w-4 text-red-400" />
+                              </Button>
+                            )}
+                          </div>
+                        </td>
+                      )}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+
+      {correctTarget && (
+        <CorrectionModal
+          record={correctTarget}
+          onClose={() => setCorrectTarget(null)}
+          onSaved={() => {
+            setCorrectTarget(null);
+            loadAttendance();
+          }}
+        />
+      )}
+
+      {manualOpen && (
+        <ManualAttendanceModal
+          students={students}
+          subjects={subjects}
+          onClose={() => setManualOpen(false)}
+          onSaved={() => {
+            setManualOpen(false);
+            loadAttendance();
+          }}
+        />
+      )}
+
+      <ConfirmDialog
+        open={Boolean(deleteId)}
+        onClose={() => setDeleteId(null)}
+        onConfirm={handleDelete}
+        title="Delete Attendance Record"
+        description="Are you sure you want to permanently remove this attendance entry?"
+        confirmLabel="Delete Record"
+        loading={deleting}
+      />
     </div>
+  );
+}
+
+function CorrectionModal({
+  record,
+  onClose,
+  onSaved,
+}: {
+  record: any;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const [status, setStatus] = useState<AttendanceStatus>(record.status);
+  const [notes, setNotes] = useState(record.notes || "");
+  const [saving, setSaving] = useState(false);
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    try {
+      const res = await apiFetch("/api/mark-attendance", {
+        method: "PATCH",
+        body: JSON.stringify({ id: record.id, status, notes }),
+      });
+      if (!res.ok) {
+        toast.error(res.data.error || "Failed to update attendance");
+        return;
+      }
+      toast.success("Attendance corrected successfully");
+      onSaved();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title="Correct Attendance Entry"
+      subtitle={`${record.students?.display_name || "Student"} — ${record.date}`}
+      maxWidth="sm"
+    >
+      <form onSubmit={handleSave} className="space-y-4">
+        <Select
+          label="Corrected Status"
+          value={status}
+          onChange={(e) => setStatus(e.target.value as AttendanceStatus)}
+        >
+          <option value="present">Present</option>
+          <option value="late">Late</option>
+          <option value="absent">Absent</option>
+          <option value="excused">Excused</option>
+        </Select>
+        <Input
+          label="Reason / Correction Note"
+          placeholder="e.g., Verified in classroom roll call"
+          value={notes}
+          onChange={(e) => setNotes(e.target.value)}
+        />
+        <div className="flex justify-end gap-2 pt-2">
+          <Button variant="outline" onClick={onClose} disabled={saving}>
+            Cancel
+          </Button>
+          <Button type="submit" loading={saving}>
+            Save Correction
+          </Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+function ManualAttendanceModal({
+  students,
+  subjects,
+  onClose,
+  onSaved,
+}: {
+  students: Student[];
+  subjects: Subject[];
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const [studentId, setStudentId] = useState(students[0]?.id || "");
+  const [subjectId, setSubjectId] = useState(subjects[0]?.id || "");
+  const [date, setDate] = useState(new Date().toISOString().split("T")[0]);
+  const [status, setStatus] = useState<AttendanceStatus>("present");
+  const [notes, setNotes] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!studentId) {
+      toast.error("Please select a student");
+      return;
+    }
+    setSaving(true);
+    try {
+      const res = await apiFetch("/api/mark-attendance", {
+        method: "POST",
+        body: JSON.stringify({
+          studentId,
+          subjectId: subjectId || null,
+          date,
+          status,
+          recognitionMethod: "manual",
+          notes,
+        }),
+      });
+      if (!res.ok) {
+        toast.error(res.data.error || res.data.message || "Could not record attendance");
+        return;
+      }
+      toast.success("Manual attendance recorded");
+      onSaved();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Modal open onClose={onClose} title="Manual Attendance Entry" maxWidth="sm">
+      <form onSubmit={handleSave} className="space-y-4">
+        <Select
+          label="Student"
+          value={studentId}
+          onChange={(e) => setStudentId(e.target.value)}
+          required
+        >
+          <option value="">Select Student</option>
+          {students.map((s: any) => (
+            <option key={s.id} value={s.id}>
+              {s.display_name} ({s.roll_number})
+            </option>
+          ))}
+        </Select>
+        <Select
+          label="Subject"
+          value={subjectId}
+          onChange={(e) => setSubjectId(e.target.value)}
+        >
+          <option value="">General / Default Subject</option>
+          {subjects.map((s) => (
+            <option key={s.id} value={s.id}>
+              {s.name} ({s.code})
+            </option>
+          ))}
+        </Select>
+        <div className="grid grid-cols-2 gap-3">
+          <Input
+            label="Date"
+            type="date"
+            value={date}
+            onChange={(e) => setDate(e.target.value)}
+            required
+          />
+          <Select
+            label="Status"
+            value={status}
+            onChange={(e) => setStatus(e.target.value as AttendanceStatus)}
+          >
+            <option value="present">Present</option>
+            <option value="late">Late</option>
+            <option value="absent">Absent</option>
+            <option value="excused">Excused</option>
+          </Select>
+        </div>
+        <Input
+          label="Notes"
+          placeholder="Optional note"
+          value={notes}
+          onChange={(e) => setNotes(e.target.value)}
+        />
+        <div className="flex justify-end gap-2 pt-2">
+          <Button variant="outline" onClick={onClose} disabled={saving}>
+            Cancel
+          </Button>
+          <Button type="submit" loading={saving}>
+            Record Attendance
+          </Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+export default function AttendancePage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="space-y-4">
+          <Skeleton className="h-10 w-64" />
+          <Skeleton className="h-72 w-full" />
+        </div>
+      }
+    >
+      <AttendanceContent />
+    </Suspense>
   );
 }

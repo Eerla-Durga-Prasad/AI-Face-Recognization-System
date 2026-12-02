@@ -1,180 +1,186 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { Suspense, useState } from "react";
 import { useAuth } from "@/context/AuthContext";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { Button } from "@/components/ui";
-import { Input } from "@/components/ui";
-import { cn } from "@/lib/utils";
-import { Mail, Lock, Eye, EyeOff, ArrowRight, Sparkles } from "lucide-react";
+import { Button, Input } from "@/components/ui";
+import { BrandLogo } from "@/components/BrandLogo";
+import { Mail, Lock, Eye, EyeOff, ArrowRight, AlertCircle } from "lucide-react";
+import { toast } from "sonner";
 
-export default function LoginPage() {
+function LoginForm() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const { signIn, user, faceVerified } = useAuth();
+  const { signIn } = useAuth();
   const router = useRouter();
-
-  useEffect(() => {
-    if (user && faceVerified) {
-      router.replace("/dashboard");
-    } else if (user && !faceVerified) {
-      router.replace("/face-verify");
-    }
-  }, [user, faceVerified, router]);
+  const searchParams = useSearchParams();
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
+
+    const trimmedEmail = email.trim().toLowerCase();
+    if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      setError("Please enter a valid email address.");
+      return;
+    }
+    if (!password) {
+      setError("Please enter your password.");
+      return;
+    }
+
     setLoading(true);
-
     try {
-      const { error } = await signIn(email, password);
-      if (error) {
-        console.error("Supabase Auth Sign In Error:", {
-          message: error.message,
-          name: error.name,
-          status: error.status,
-          code: error.code,
-        });
-
-        let msg = error.message;
-        if (!msg || msg === "{}") {
-          msg = error.name || "Failed to sign in";
+      const { error: signInErr } = await signIn(trimmedEmail, password);
+      if (signInErr) {
+        let msg = signInErr.message || "Invalid email or password.";
+        if (msg.toLowerCase().includes("email not confirmed")) {
+          msg =
+            "Your email address is not confirmed yet. Please check your inbox for the verification link.";
         }
         setError(msg);
-      } else {
-        router.push("/face-verify");
-        router.refresh();
+        return;
       }
+
+      toast.success("Signed in successfully");
+      const next = searchParams.get("next");
+      const safeNext =
+        next && next.startsWith("/") && !next.startsWith("//")
+          ? next
+          : "/dashboard";
+      router.replace(safeNext);
+      router.refresh();
     } catch (err: any) {
-      console.error("Unexpected signin error:", err);
-      setError(err?.message || "An unexpected error occurred during login");
+      setError(err?.message || "An unexpected error occurred during sign in.");
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-violet-950 via-slate-900 to-indigo-950 p-4 overflow-hidden">
-      <div className="absolute inset-0">
-        <div className="absolute top-1/4 left-1/4 w-96 h-96 bg-violet-600/10 rounded-full blur-3xl" />
-        <div className="absolute bottom-1/4 right-1/4 w-96 h-96 bg-fuchsia-600/10 rounded-full blur-3xl" />
-      </div>
+    <div className="min-h-screen flex items-center justify-center bg-[#070B18] p-4 relative overflow-hidden">
+      <div
+        className="pointer-events-none absolute top-1/4 left-1/4 w-80 h-80 bg-[#2563EB]/15 rounded-full blur-3xl"
+        aria-hidden="true"
+      />
+      <div
+        className="pointer-events-none absolute bottom-1/4 right-1/4 w-80 h-80 bg-[#8B5CF6]/15 rounded-full blur-3xl"
+        aria-hidden="true"
+      />
 
       <div className="w-full max-w-md relative z-10">
         <div className="text-center mb-8">
-          <Link href="/" className="inline-flex items-center gap-3 mb-8">
-            <div className="w-10 h-10 bg-gradient-to-br from-violet-500 to-fuchsia-500 rounded-xl flex items-center justify-center shadow-lg shadow-violet-500/25">
-              <Sparkles className="h-5 w-5 text-white" />
-            </div>
-            <span className="text-xl font-bold bg-gradient-to-r from-violet-400 to-fuchsia-400 bg-clip-text text-transparent">
-              FaceTrack AI
-            </span>
-          </Link>
-
-          <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-violet-500/10 border border-violet-500/20 text-violet-300 text-xs font-medium mb-6">
-            <Sparkles className="h-3 w-3" />
-            AI-Powered Attendance
+          <div className="flex justify-center mb-6">
+            <BrandLogo />
           </div>
-
-          <h1 className="text-3xl md:text-4xl font-bold text-white mb-3">
+          <h1 className="text-2xl sm:text-3xl font-bold text-[#F8FAFC]">
             Welcome back
           </h1>
-          <p className="text-gray-400">
-            Sign in to your FaceTrack AI account
+          <p className="text-sm text-[#94A3B8] mt-2">
+            Sign in to access your FaceTrack AI dashboard
           </p>
         </div>
 
-        <div className="bg-white/[0.04] backdrop-blur-xl border border-white/10 rounded-2xl p-8 shadow-2xl shadow-black/30">
-          <form onSubmit={handleSubmit} className="space-y-6">
+        <div className="glass-card rounded-2xl p-6 sm:p-8 shadow-2xl">
+          <form onSubmit={handleSubmit} className="space-y-5" noValidate>
             {error && (
-              <div className="p-4 rounded-xl bg-red-500/10 border border-red-500/20 text-red-300 text-sm flex items-start gap-3">
-                <div className="w-5 h-5 rounded-full bg-red-500/20 flex items-center justify-center flex-shrink-0 mt-0.5">
-                  <span className="text-red-400 text-xs font-bold">!</span>
-                </div>
-                {error}
+              <div className="p-3.5 rounded-xl bg-red-500/10 border border-red-500/30 text-red-300 text-sm flex items-start gap-2.5">
+                <AlertCircle className="h-4 w-4 text-red-400 flex-shrink-0 mt-0.5" />
+                <span>{error}</span>
               </div>
             )}
 
-            <div className="space-y-4">
-              <div>
-                <label className="block text-sm font-medium text-gray-300 mb-2">
-                  Email Address
-                </label>
-                <div className="relative group">
-                  <Mail className="absolute left-4 top-1/2 -translate-y-1/2 h-5 w-5 text-gray-500 group-focus-within:text-violet-400 transition-colors" />
-                  <input
-                    type="email"
-                    placeholder="you@example.com"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    required
-                    className="w-full pl-11 pr-4 py-3.5 rounded-xl bg-white/[0.05] border border-white/10 text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-violet-500/30 focus:border-violet-500/50 transition-all duration-200"
-                  />
-                </div>
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-300 mb-2">
-                  Password
-                </label>
-                <div className="relative group">
-                  <Lock className="absolute left-4 top-1/2 -translate-y-1/2 h-5 w-5 text-gray-500 group-focus-within:text-violet-400 transition-colors" />
-                  <input
-                    type={showPassword ? "text" : "password"}
-                    placeholder="Enter your password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    required
-                    className="w-full pl-11 pr-12 py-3.5 rounded-xl bg-white/[0.05] border border-white/10 text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-violet-500/30 focus:border-violet-500/50 transition-all duration-200"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    className="absolute right-4 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-300 transition-colors"
-                  >
-                    {showPassword ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
-                  </button>
-                </div>
-              </div>
+            <Input
+              label="Email Address"
+              type="email"
+              placeholder="you@institution.edu"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              icon={<Mail className="h-4 w-4" />}
+              autoComplete="email"
+              required
+            />
+
+            <Input
+              label="Password"
+              type={showPassword ? "text" : "password"}
+              placeholder="Enter your password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              icon={<Lock className="h-4 w-4" />}
+              autoComplete="current-password"
+              required
+              rightElement={
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? "Hide password" : "Show password"}
+                  className="text-slate-400 hover:text-white transition-colors cursor-pointer"
+                >
+                  {showPassword ? (
+                    <EyeOff className="h-4 w-4" />
+                  ) : (
+                    <Eye className="h-4 w-4" />
+                  )}
+                </button>
+              }
+            />
+
+            <div className="flex items-center justify-between text-xs sm:text-sm">
+              <span className="text-[#94A3B8]">Session persisted securely</span>
+              <Link
+                href="/forgot-password"
+                className="text-cyan-400 hover:text-cyan-300 font-medium transition-colors"
+              >
+                Forgot password?
+              </Link>
             </div>
 
-            <Button
-              type="submit"
-              variant="primary"
-              size="lg"
-              className="w-full shadow-lg shadow-violet-500/25 group"
-              loading={loading}
-            >
+            <Button type="submit" size="lg" className="w-full" loading={loading}>
               Sign In
-              <ArrowRight className="h-5 w-5 ml-2 group-hover:translate-x-1 transition-transform" />
+              <ArrowRight className="h-4 w-4" />
             </Button>
           </form>
 
-          <div className="mt-6 pt-6 border-t border-white/5 text-center">
-            <p className="text-sm text-gray-400">
+          <div className="mt-6 pt-5 border-t border-slate-800 text-center space-y-2">
+            <p className="text-sm text-[#94A3B8]">
               Don&apos;t have an account?{" "}
-              <Link href="/register" className="text-violet-400 hover:text-violet-300 font-medium transition-colors">
-                Create one
+              <Link
+                href="/register"
+                className="text-cyan-400 hover:text-cyan-300 font-medium transition-colors"
+              >
+                Get Started
               </Link>
             </p>
-            <div className="mt-3">
-              <Link href="/forgot-password" className="text-sm text-gray-500 hover:text-gray-300 transition-colors">
-                Forgot your password?
+            <p>
+              <Link
+                href="/"
+                className="text-xs text-slate-500 hover:text-slate-300 transition-colors"
+              >
+                ← Back to Home
               </Link>
-            </div>
+            </p>
           </div>
-        </div>
-
-        <div className="mt-8 text-center">
-          <p className="text-xs text-gray-600">
-            Secure login powered by FaceTrack AI
-          </p>
         </div>
       </div>
     </div>
+  );
+}
+
+export default function LoginPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="min-h-screen bg-[#070B18] flex items-center justify-center">
+          <div className="w-8 h-8 border-2 border-cyan-400 border-t-transparent rounded-full animate-spin" />
+        </div>
+      }
+    >
+      <LoginForm />
+    </Suspense>
   );
 }

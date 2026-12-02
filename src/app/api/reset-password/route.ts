@@ -1,40 +1,54 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
+import { getAnonServerClient } from "@/lib/supabase-server";
+import { checkRateLimit } from "@/lib/rate-limit";
 
 export const dynamic = "force-dynamic";
 
-export async function POST(request: Request) {
+export async function POST(request: NextRequest) {
   try {
-    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-    const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-
-    if (!supabaseUrl || !supabaseKey) {
-      return NextResponse.json({ error: "Server configuration" }, { status: 500 });
+    const ip =
+      request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+      "unknown";
+    const rate = checkRateLimit(`reset-pw:${ip}`, 5, 60_000);
+    if (!rate.allowed) {
+      return NextResponse.json(
+        { error: "Too many password reset requests. Please wait a minute and try again." },
+        { status: 429 }
+      );
     }
 
-    const { createClient } = await import("@supabase/supabase-js");
-    const supabase = createClient(supabaseUrl, supabaseKey);
+    const body = await request.json().catch(() => ({}));
+    const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
 
-    const { email } = await request.json();
-
-    if (!email) {
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       return NextResponse.json(
-        { error: "Email is required" },
+        { error: "Please provide a valid email address" },
         { status: 400 }
       );
     }
 
+    const supabase = getAnonServerClient();
+    const origin =
+      request.headers.get("origin") ||
+      process.env.NEXT_PUBLIC_SITE_URL ||
+      new URL(request.url).origin;
+
     const { error } = await supabase.auth.resetPasswordForEmail(email, {
-      redirectTo: `${request.headers.get("origin")}/reset-password`,
+      redirectTo: `${origin}/reset-password`,
     });
 
     if (error) {
       return NextResponse.json({ error: error.message }, { status: 400 });
     }
 
-    return NextResponse.json({ success: true });
+    return NextResponse.json({
+      success: true,
+      message: "Password reset email sent if an account exists for this address.",
+    });
   } catch (error) {
+    console.error("Error in reset-password:", error);
     return NextResponse.json(
-      { error: "Internal server error" },
+      { error: "Unable to process password reset right now" },
       { status: 500 }
     );
   }

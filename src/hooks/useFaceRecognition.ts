@@ -1,155 +1,288 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useCallback } from "react";
 import * as faceapi from "face-api.js";
+import { distanceToConfidence } from "@/lib/biometrics";
 
-export interface FaceDetection {
-  detection: faceapi.FaceDetection;
-  descriptor: Float32Array;
-  landmarks: faceapi.FaceLandmarks68;
+export interface FaceDetectionResult {
+  status: "ok" | "no_face" | "multi_face" | "low_quality" | "not_ready";
+  message?: string;
+  faceCount: number;
+  detection?: faceapi.FaceDetection;
+  descriptor?: Float32Array;
+  landmarks?: faceapi.FaceLandmarks68;
+  qualityScore?: number;
+  box?: { x: number; y: number; width: number; height: number };
 }
 
-export interface RecognitionResult {
-  label: string;
+export interface RecognitionMatch {
+  studentId: string;
+  displayName: string;
+  rollNumber: string;
+  departmentName?: string;
   distance: number;
   confidence: number;
 }
 
+let sharedModelLoadPromise: Promise<void> | null = null;
+let sharedModelsLoaded = false;
+
+async function loadFaceApiModelsOnce(): Promise<void> {
+  if (sharedModelsLoaded) return;
+  if (sharedModelLoadPromise) return sharedModelLoadPromise;
+
+  sharedModelLoadPromise = (async () => {
+    const modelSources = [
+      "/models",
+      "https://unpkg.com/@vladmandic/face-api/model",
+      "https://cdn.jsdelivr.net/npm/@vladmandic/face-api/model",
+    ];
+
+    let lastError: unknown = null;
+    for (const uri of modelSources) {
+      try {
+        await Promise.all([
+          faceapi.nets.tinyFaceDetector.loadFromUri(uri),
+          faceapi.nets.faceLandmark68Net.loadFromUri(uri),
+          faceapi.nets.faceRecognitionNet.loadFromUri(uri),
+        ]);
+        sharedModelsLoaded = true;
+        return;
+      } catch (err) {
+        lastError = err;
+        console.warn(`Failed loading face-api models from ${uri}, trying next source...`);
+      }
+    }
+
+    sharedModelLoadPromise = null;
+    throw lastError || new Error("Unable to load face recognition models");
+  })();
+
+  return sharedModelLoadPromise;
+}
+
+/**
+ * Computes average luma brightness of the face ROI or whole input frame (0-255)
+ * to warn users if lighting is too dark/overexposed.
+ */
+function checkFrameBrightness(
+  input: HTMLVideoElement | HTMLImageElement | HTMLCanvasElement
+): number {
+  try {
+    const canvas = document.createElement("canvas");
+    canvas.width = 64;
+    canvas.height = 48;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return 128;
+    ctx.drawImage(input, 0, 0, 64, 48);
+    const data = ctx.getImageData(0, 0, 64, 48).data;
+    let total = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      total += 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+    }
+    return total / (64 * 48);
+  } catch {
+    return 128;
+  }
+}
+
 export function useFaceRecognition() {
-  const [isModelLoaded, setIsModelLoaded] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [isModelLoaded, setIsModelLoaded] = useState(sharedModelsLoaded);
+  const [loading, setLoading] = useState(!sharedModelsLoaded);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    const loadModels = async () => {
-      try {
-        const MODEL_URL = "https://cdn.jsdelivr.net/npm/@vladmandic/face-api/model";
-
-        await faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL);
-        await faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL);
-        await faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL);
-
-        setIsModelLoaded(true);
-        setError(null);
-      } catch (err) {
-        console.error("Error loading face-api models:", err);
-        setError("Failed to load face recognition models");
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    loadModels();
+  const initModels = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      await loadFaceApiModelsOnce();
+      setIsModelLoaded(true);
+    } catch (err: any) {
+      console.error("Error loading face-api models:", err);
+      setError(
+        err?.message ||
+          "Failed to load AI face recognition models. Check network or model assets."
+      );
+      setIsModelLoaded(false);
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
-  const detectFace = async (imageElement: HTMLImageElement | HTMLVideoElement): Promise<FaceDetection | null> => {
-    if (!isModelLoaded) {
-      setError("Models not loaded yet");
-      return null;
-    }
+  useEffect(() => {
+    initModels();
+  }, [initModels]);
 
-    try {
-      const detection = await faceapi
-        .detectSingleFace(imageElement, new faceapi.TinyFaceDetectorOptions())
-        .withFaceLandmarks()
-        .withFaceDescriptor();
-
-      if (!detection) return null;
-
-      return {
-        detection: detection.detection,
-        descriptor: detection.descriptor,
-        landmarks: detection.landmarks,
-      };
-    } catch (err) {
-      console.error("Face detection error:", err);
-      return null;
-    }
-  };
-
-  const compareFaces = (
-    descriptor1: Float32Array,
-    descriptor2: Float32Array
-  ): number => {
-    const distance = faceapi.euclideanDistance(descriptor1, descriptor2);
-    return distance;
-  };
-
-  const recognizeFace = async (
-    descriptor: Float32Array,
-    knownFaces: { name: string; descriptor: Float32Array }[]
-  ): Promise<RecognitionResult | null> => {
-    if (knownFaces.length === 0) return null;
-
-    let bestMatch: RecognitionResult | null = null;
-    let bestDistance = Infinity;
-
-    for (const knownFace of knownFaces) {
-      const distance = compareFaces(descriptor, knownFace.descriptor);
-      if (distance < bestDistance) {
-        bestDistance = distance;
-        const confidence = Math.max(0, (1 - distance) * 100);
-        bestMatch = {
-          label: knownFace.name,
-          distance,
-          confidence,
+  const analyzeFace = useCallback(
+    async (
+      input: HTMLImageElement | HTMLVideoElement | HTMLCanvasElement
+    ): Promise<FaceDetectionResult> => {
+      if (!sharedModelsLoaded) {
+        return {
+          status: "not_ready",
+          message: "Face recognition models are still loading",
+          faceCount: 0,
         };
       }
-    }
 
-    const threshold = 0.6;
-    if (bestMatch && bestMatch.distance < threshold) {
-      return bestMatch;
-    }
-
-    return null;
-  };
-
-  const checkLiveness = async (
-    videoElement: HTMLVideoElement
-  ): Promise<{ isLive: boolean; blinkCount: number }> => {
-    if (!isModelLoaded) return { isLive: false, blinkCount: 0 };
-
-    try {
-      const detection = await faceapi
-        .detectSingleFace(videoElement, new faceapi.TinyFaceDetectorOptions())
-        .withFaceLandmarks();
-
-      if (!detection) {
-        return { isLive: false, blinkCount: 0 };
+      if (
+        input instanceof HTMLVideoElement &&
+        (input.readyState < 2 || input.videoWidth === 0 || input.videoHeight === 0)
+      ) {
+        return {
+          status: "not_ready",
+          message: "Waiting for camera video stream...",
+          faceCount: 0,
+        };
       }
 
-      const leftEye = detection.landmarks.getLeftEye();
-      const rightEye = detection.landmarks.getRightEye();
+      try {
+        const options = new faceapi.TinyFaceDetectorOptions({
+          inputSize: 320,
+          scoreThreshold: 0.45,
+        });
 
-      const leftEyeAspectRatio = calculateEyeAspectRatio(leftEye);
-      const rightEyeAspectRatio = calculateEyeAspectRatio(rightEye);
+        const detections = await faceapi
+          .detectAllFaces(input, options)
+          .withFaceLandmarks()
+          .withFaceDescriptors();
 
-      const isBlinking = leftEyeAspectRatio < 0.2 && rightEyeAspectRatio < 0.2;
+        if (!detections || detections.length === 0) {
+          return {
+            status: "no_face",
+            message: "No face detected. Position face clearly inside the frame.",
+            faceCount: 0,
+          };
+        }
+
+        if (detections.length > 1) {
+          return {
+            status: "multi_face",
+            message: `Multiple faces detected (${detections.length}). Only one person should be in frame.`,
+            faceCount: detections.length,
+            box: detections[0].detection.box,
+          };
+        }
+
+        const single = detections[0];
+        const score = single.detection.score;
+        const box = single.detection.box;
+        const brightness = checkFrameBrightness(input);
+
+        if (score < 0.55 || box.width < 60 || box.height < 60) {
+          return {
+            status: "low_quality",
+            message: "Face is too small or unclear. Move closer and look straight ahead.",
+            faceCount: 1,
+            detection: single.detection,
+            box: { x: box.x, y: box.y, width: box.width, height: box.height },
+            qualityScore: score,
+          };
+        }
+
+        if (brightness < 35) {
+          return {
+            status: "low_quality",
+            message: "Lighting is too dark. Improve ambient lighting before scanning.",
+            faceCount: 1,
+            detection: single.detection,
+            box: { x: box.x, y: box.y, width: box.width, height: box.height },
+            qualityScore: score,
+          };
+        }
+
+        return {
+          status: "ok",
+          faceCount: 1,
+          detection: single.detection,
+          descriptor: single.descriptor,
+          landmarks: single.landmarks,
+          qualityScore: Number(score.toFixed(3)),
+          box: { x: box.x, y: box.y, width: box.width, height: box.height },
+        };
+      } catch (err: any) {
+        console.error("Face analysis error:", err);
+        return {
+          status: "no_face",
+          message: err?.message || "Face analysis failed",
+          faceCount: 0,
+        };
+      }
+    },
+    []
+  );
+
+  const matchDescriptorLocally = useCallback(
+    (
+      probe: Float32Array | number[],
+      enrolled: Array<{
+        studentId: string;
+        displayName: string;
+        rollNumber: string;
+        departmentName?: string;
+        descriptor: number[];
+      }>,
+      distanceThreshold = 0.52
+    ): {
+      matched: boolean;
+      match: RecognitionMatch | null;
+      bestDistance: number | null;
+      bestConfidence: number;
+    } => {
+      if (!enrolled || enrolled.length === 0) {
+        return { matched: false, match: null, bestDistance: null, bestConfidence: 0 };
+      }
+
+      const probeArr = Array.from(probe);
+      let bestItem: (typeof enrolled)[number] | null = null;
+      let bestDistance = Infinity;
+
+      for (const candidate of enrolled) {
+        if (!candidate.descriptor || candidate.descriptor.length !== 128) continue;
+        const distance = faceapi.euclideanDistance(probeArr, candidate.descriptor);
+        if (distance < bestDistance) {
+          bestDistance = distance;
+          bestItem = candidate;
+        }
+      }
+
+      if (!bestItem || !Number.isFinite(bestDistance)) {
+        return { matched: false, match: null, bestDistance: null, bestConfidence: 0 };
+      }
+
+      const confidence = distanceToConfidence(bestDistance);
+      if (bestDistance < distanceThreshold) {
+        return {
+          matched: true,
+          bestDistance,
+          bestConfidence: confidence,
+          match: {
+            studentId: bestItem.studentId,
+            displayName: bestItem.displayName,
+            rollNumber: bestItem.rollNumber,
+            departmentName: bestItem.departmentName,
+            distance: Number(bestDistance.toFixed(4)),
+            confidence,
+          },
+        };
+      }
 
       return {
-        isLive: !isBlinking || leftEyeAspectRatio > 0.2,
-        blinkCount: isBlinking ? 1 : 0,
+        matched: false,
+        match: null,
+        bestDistance: Number(bestDistance.toFixed(4)),
+        bestConfidence: confidence,
       };
-    } catch {
-      return { isLive: false, blinkCount: 0 };
-    }
-  };
+    },
+    []
+  );
 
   return {
     isModelLoaded,
     loading,
     error,
-    detectFace,
-    recognizeFace,
-    checkLiveness,
+    reloadModels: initModels,
+    analyzeFace,
+    matchDescriptorLocally,
   };
-}
-
-function calculateEyeAspectRatio(eye: faceapi.Point[]): number {
-  const verticalDist1 = Math.abs(eye[1].y - eye[5].y);
-  const verticalDist2 = Math.abs(eye[2].y - eye[4].y);
-  const horizontalDist = Math.abs(eye[0].x - eye[3].x);
-
-  return (verticalDist1 + verticalDist2) / (2 * horizontalDist);
 }

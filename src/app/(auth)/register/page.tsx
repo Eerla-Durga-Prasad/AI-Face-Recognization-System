@@ -1,13 +1,23 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { useAuth } from "@/context/AuthContext";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { Button } from "@/components/ui";
-import { Input } from "@/components/ui";
-import { cn } from "@/lib/utils";
-import { User, Mail, Lock, Eye, EyeOff, ArrowRight, Sparkles, UserPlus } from "lucide-react";
+import { Button, Input } from "@/components/ui";
+import { BrandLogo } from "@/components/BrandLogo";
+import {
+  User,
+  Mail,
+  Lock,
+  Eye,
+  EyeOff,
+  ArrowRight,
+  AlertCircle,
+  CheckCircle2,
+  ShieldCheck,
+} from "lucide-react";
+import { toast } from "sonner";
 
 export default function RegisterPage() {
   const [formData, setFormData] = useState({
@@ -15,242 +25,236 @@ export default function RegisterPage() {
     email: "",
     password: "",
     confirmPassword: "",
-    role: "student" as "admin" | "teacher" | "student",
   });
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [successMessage, setSuccessMessage] = useState("");
-  const { signUp, user, faceVerified } = useAuth();
+  const { signUp } = useAuth();
   const router = useRouter();
 
-  useEffect(() => {
-    if (user && faceVerified) {
-      router.replace("/dashboard");
-    } else if (user && !faceVerified) {
-      router.replace("/face-verify");
+  const validate = (): string | null => {
+    if (formData.fullName.trim().length < 2) {
+      return "Full name must be at least 2 characters.";
     }
-  }, [user, faceVerified, router]);
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(formData.email.trim())) {
+      return "Please enter a valid email address.";
+    }
+    if (formData.password.length < 8) {
+      return "Password must be at least 8 characters long.";
+    }
+    if (!/[A-Za-z]/.test(formData.password) || !/[0-9]/.test(formData.password)) {
+      return "Password must contain at least one letter and one number.";
+    }
+    if (formData.password !== formData.confirmPassword) {
+      return "Passwords do not match.";
+    }
+    return null;
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
     setSuccessMessage("");
 
-    if (formData.password !== formData.confirmPassword) {
-      setError("Passwords do not match");
+    const validationError = validate();
+    if (validationError) {
+      setError(validationError);
       return;
     }
 
     setLoading(true);
-
     try {
-      const { data, error } = await signUp(formData.email, formData.password, {
-        full_name: formData.fullName,
-        role: formData.role,
-      });
+      const { data, error: signUpErr } = await signUp(
+        formData.email,
+        formData.password,
+        { full_name: formData.fullName }
+      );
 
-      if (error) {
-        console.error("Supabase Auth Sign Up Error:", {
-          message: error.message,
-          name: error.name,
-          status: error.status,
-          code: error.code,
-        });
-
-        let msg = error.message;
-        if (!msg || msg === "{}") {
-          if (error.status === 500) {
-            msg = "Database error saving new user. (The Supabase handle_new_user database trigger failed to insert the profile).";
-          } else if (error.name === "AuthRetryableFetchError" || error.message?.includes("Failed to fetch")) {
-            msg = "Network error: Unable to reach the Supabase Auth server (ERR_NAME_NOT_RESOLVED or blocked).";
-          } else {
-            msg = error.name || "Failed to create account";
-          }
+      if (signUpErr) {
+        let msg = signUpErr.message || "Failed to create account.";
+        if (signUpErr.status === 500) {
+          msg =
+            "Database error creating profile. Ensure the Supabase auth trigger is configured.";
         }
         setError(msg);
-      } else if (data?.user && !data?.session) {
-        setSuccessMessage("Registration successful! Please check your email inbox to confirm your account before signing in.");
+        return;
+      }
+
+      if (data?.user && !data?.session) {
+        setSuccessMessage(
+          `Account created for ${formData.email.trim()}. Please check your email inbox and click the verification link before signing in.`
+        );
+        toast.success("Account created! Verify your email to continue.");
       } else {
-        router.push("/face-verify");
+        toast.success("Welcome to FaceTrack AI!");
+        router.replace("/dashboard");
+        router.refresh();
       }
     } catch (err: any) {
-      console.error("Unexpected signup error:", err);
-      setError(err?.message || "An unexpected error occurred during registration");
+      setError(err?.message || "An unexpected error occurred during registration.");
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-violet-950 via-slate-900 to-indigo-950 p-4 overflow-hidden">
-      <div className="absolute inset-0">
-        <div className="absolute top-1/4 right-1/4 w-96 h-96 bg-fuchsia-600/10 rounded-full blur-3xl" />
-        <div className="absolute bottom-1/4 left-1/4 w-96 h-96 bg-cyan-600/10 rounded-full blur-3xl" />
-      </div>
+    <div className="min-h-screen flex items-center justify-center bg-[#070B18] p-4 py-10 relative overflow-hidden">
+      <div
+        className="pointer-events-none absolute top-1/4 right-1/4 w-80 h-80 bg-[#8B5CF6]/15 rounded-full blur-3xl"
+        aria-hidden="true"
+      />
+      <div
+        className="pointer-events-none absolute bottom-1/4 left-1/4 w-80 h-80 bg-[#06B6D4]/15 rounded-full blur-3xl"
+        aria-hidden="true"
+      />
 
       <div className="w-full max-w-md relative z-10">
         <div className="text-center mb-8">
-          <Link href="/" className="inline-flex items-center gap-3 mb-8">
-            <div className="w-10 h-10 bg-gradient-to-br from-violet-500 to-fuchsia-500 rounded-xl flex items-center justify-center shadow-lg shadow-violet-500/25">
-              <Sparkles className="h-5 w-5 text-white" />
-            </div>
-            <span className="text-xl font-bold bg-gradient-to-r from-violet-400 to-fuchsia-400 bg-clip-text text-transparent">
-              FaceTrack AI
-            </span>
-          </Link>
-
-          <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-fuchsia-500/10 border border-fuchsia-500/20 text-fuchsia-300 text-xs font-medium mb-6">
-            <UserPlus className="h-3 w-3" />
-            Create Account
+          <div className="flex justify-center mb-6">
+            <BrandLogo />
           </div>
-
-          <h1 className="text-3xl md:text-4xl font-bold text-white mb-3">
-            Get Started
+          <h1 className="text-2xl sm:text-3xl font-bold text-[#F8FAFC]">
+            Create your account
           </h1>
-          <p className="text-gray-400">
-            Join FaceTrack AI today
+          <p className="text-sm text-[#94A3B8] mt-2">
+            Register to access FaceTrack AI attendance portal
           </p>
         </div>
 
-        <div className="bg-white/[0.04] backdrop-blur-xl border border-white/10 rounded-2xl p-8 shadow-2xl shadow-black/30">
-          <form onSubmit={handleSubmit} className="space-y-5">
-            {error && (
-              <div className="p-4 rounded-xl bg-red-500/10 border border-red-500/20 text-red-300 text-sm leading-relaxed">
-                {error}
+        <div className="glass-card rounded-2xl p-6 sm:p-8 shadow-2xl">
+          {successMessage ? (
+            <div className="text-center py-4 space-y-4">
+              <div className="w-16 h-16 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center mx-auto">
+                <CheckCircle2 className="h-8 w-8 text-emerald-400" />
               </div>
-            )}
-
-            {successMessage && (
-              <div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-300 text-sm leading-relaxed">
-                {successMessage}
-              </div>
-            )}
-
-            <div>
-              <label className="block text-sm font-medium text-gray-300 mb-2">
-                Full Name
-              </label>
-              <div className="relative group">
-                <User className="absolute left-4 top-1/2 -translate-y-1/2 h-5 w-5 text-gray-500 group-focus-within:text-violet-400 transition-colors" />
-                <input
-                  type="text"
-                  placeholder="John Doe"
-                  value={formData.fullName}
-                  onChange={(e) => setFormData({ ...formData, fullName: e.target.value })}
-                  required
-                  className="w-full pl-11 pr-4 py-3.5 rounded-xl bg-white/[0.05] border border-white/10 text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-violet-500/30 focus:border-violet-500/50 transition-all"
-                />
-              </div>
+              <h2 className="text-xl font-bold text-[#F8FAFC]">Verify Your Email</h2>
+              <p className="text-sm text-[#94A3B8] leading-relaxed">{successMessage}</p>
+              <Link href="/login" className="block pt-2">
+                <Button className="w-full">Proceed to Sign In</Button>
+              </Link>
             </div>
+          ) : (
+            <form onSubmit={handleSubmit} className="space-y-4" noValidate>
+              {error && (
+                <div className="p-3.5 rounded-xl bg-red-500/10 border border-red-500/30 text-red-300 text-sm flex items-start gap-2.5">
+                  <AlertCircle className="h-4 w-4 text-red-400 flex-shrink-0 mt-0.5" />
+                  <span>{error}</span>
+                </div>
+              )}
 
-            <div>
-              <label className="block text-sm font-medium text-gray-300 mb-2">
-                Email Address
-              </label>
-              <div className="relative group">
-                <Mail className="absolute left-4 top-1/2 -translate-y-1/2 h-5 w-5 text-gray-500 group-focus-within:text-violet-400 transition-colors" />
-                <input
-                  type="email"
-                  placeholder="you@example.com"
-                  value={formData.email}
-                  onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-                  required
-                  className="w-full pl-11 pr-4 py-3.5 rounded-xl bg-white/[0.05] border border-white/10 text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-violet-500/30 focus:border-violet-500/50 transition-all"
-                />
-              </div>
-            </div>
+              <Input
+                label="Full Name"
+                type="text"
+                placeholder="John Doe"
+                value={formData.fullName}
+                onChange={(e) =>
+                  setFormData({ ...formData, fullName: e.target.value })
+                }
+                icon={<User className="h-4 w-4" />}
+                autoComplete="name"
+                required
+              />
 
-            <div>
-              <label className="block text-sm font-medium text-gray-300 mb-2">
-                Password
-              </label>
-              <div className="relative group">
-                <Lock className="absolute left-4 top-1/2 -translate-y-1/2 h-5 w-5 text-gray-500 group-focus-within:text-violet-400 transition-colors" />
-                <input
-                  type={showPassword ? "text" : "password"}
-                  placeholder="Create a password"
-                  value={formData.password}
-                  onChange={(e) => setFormData({ ...formData, password: e.target.value })}
-                  required
-                  minLength={6}
-                  className="w-full pl-11 pr-12 py-3.5 rounded-xl bg-white/[0.05] border border-white/10 text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-violet-500/30 focus:border-violet-500/50 transition-all"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-4 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-300 transition-colors"
-                >
-                  {showPassword ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
-                </button>
-              </div>
-            </div>
+              <Input
+                label="Email Address"
+                type="email"
+                placeholder="you@institution.edu"
+                value={formData.email}
+                onChange={(e) =>
+                  setFormData({ ...formData, email: e.target.value })
+                }
+                icon={<Mail className="h-4 w-4" />}
+                autoComplete="email"
+                required
+              />
 
-            <div>
-              <label className="block text-sm font-medium text-gray-300 mb-2">
-                Confirm Password
-              </label>
-              <div className="relative group">
-                <Lock className="absolute left-4 top-1/2 -translate-y-1/2 h-5 w-5 text-gray-500 group-focus-within:text-violet-400 transition-colors" />
-                <input
-                  type={showConfirm ? "text" : "password"}
-                  placeholder="Confirm your password"
-                  value={formData.confirmPassword}
-                  onChange={(e) => setFormData({ ...formData, confirmPassword: e.target.value })}
-                  required
-                  className="w-full pl-11 pr-12 py-3.5 rounded-xl bg-white/[0.05] border border-white/10 text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-violet-500/30 focus:border-violet-500/50 transition-all"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowConfirm(!showConfirm)}
-                  className="absolute right-4 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-300 transition-colors"
-                >
-                  {showConfirm ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
-                </button>
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-sm font-medium text-gray-300 mb-2">
-                Account Type
-              </label>
-              <div className="grid grid-cols-3 gap-2">
-                {["student", "teacher", "admin"].map((role) => (
+              <Input
+                label="Password"
+                type={showPassword ? "text" : "password"}
+                placeholder="Min 8 chars (letters & numbers)"
+                value={formData.password}
+                onChange={(e) =>
+                  setFormData({ ...formData, password: e.target.value })
+                }
+                icon={<Lock className="h-4 w-4" />}
+                autoComplete="new-password"
+                required
+                rightElement={
                   <button
-                    key={role}
                     type="button"
-                    onClick={() => setFormData({ ...formData, role: role as any })}
-                    className={cn(
-                      "px-4 py-3 rounded-xl text-sm font-medium capitalize transition-all border",
-                      formData.role === role
-                        ? "bg-violet-600 text-white border-violet-600 shadow-lg shadow-violet-500/25"
-                        : "bg-white/[0.03] border-white/10 text-gray-300 hover:border-violet-500/50 hover:text-white"
-                    )}
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={showPassword ? "Hide password" : "Show password"}
+                    className="text-slate-400 hover:text-white transition-colors cursor-pointer"
                   >
-                    {role}
+                    {showPassword ? (
+                      <EyeOff className="h-4 w-4" />
+                    ) : (
+                      <Eye className="h-4 w-4" />
+                    )}
                   </button>
-                ))}
+                }
+              />
+
+              <Input
+                label="Confirm Password"
+                type={showConfirm ? "text" : "password"}
+                placeholder="Re-enter your password"
+                value={formData.confirmPassword}
+                onChange={(e) =>
+                  setFormData({ ...formData, confirmPassword: e.target.value })
+                }
+                icon={<Lock className="h-4 w-4" />}
+                autoComplete="new-password"
+                required
+                rightElement={
+                  <button
+                    type="button"
+                    onClick={() => setShowConfirm((prev) => !prev)}
+                    aria-label={showConfirm ? "Hide password" : "Show password"}
+                    className="text-slate-400 hover:text-white transition-colors cursor-pointer"
+                  >
+                    {showConfirm ? (
+                      <EyeOff className="h-4 w-4" />
+                    ) : (
+                      <Eye className="h-4 w-4" />
+                    )}
+                  </button>
+                }
+              />
+
+              <div className="p-3 rounded-xl bg-[#0D1426] border border-slate-800 flex items-start gap-2.5 text-xs text-[#94A3B8]">
+                <ShieldCheck className="h-4 w-4 text-cyan-400 flex-shrink-0 mt-0.5" />
+                <span>
+                  New accounts start with standard Student access. Faculty and Admin permissions are
+                  assigned by an Administrator.
+                </span>
               </div>
-            </div>
 
-            <Button
-              type="submit"
-              variant="primary"
-              size="lg"
-              className="w-full shadow-lg shadow-violet-500/25"
-              loading={loading}
-            >
-              Create Account
-              <ArrowRight className="h-5 w-5 ml-2" />
-            </Button>
-          </form>
+              <Button type="submit" size="lg" className="w-full" loading={loading}>
+                Create Account
+                <ArrowRight className="h-4 w-4" />
+              </Button>
+            </form>
+          )}
 
-          <div className="mt-6 pt-6 border-t border-white/5 text-center">
-            <p className="text-sm text-gray-400">
+          <div className="mt-6 pt-5 border-t border-slate-800 text-center space-y-2">
+            <p className="text-sm text-[#94A3B8]">
               Already have an account?{" "}
-              <Link href="/login" className="text-violet-400 hover:text-violet-300 font-medium transition-colors">
+              <Link
+                href="/login"
+                className="text-cyan-400 hover:text-cyan-300 font-medium transition-colors"
+              >
                 Sign in
+              </Link>
+            </p>
+            <p>
+              <Link
+                href="/"
+                className="text-xs text-slate-500 hover:text-slate-300 transition-colors"
+              >
+                ← Back to Home
               </Link>
             </p>
           </div>

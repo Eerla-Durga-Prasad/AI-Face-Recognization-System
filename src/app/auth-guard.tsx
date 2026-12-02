@@ -1,15 +1,28 @@
 "use client";
 
-import { type ReactNode } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { useAuth } from "@/context/AuthContext";
-import { useRouter, usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
+import { usePathname, useRouter } from "next/navigation";
 
-const publicRoutes = ["/login", "/register", "/forgot-password", "/face-verify"];
-const authOnlyRoutes = ["/login", "/register", "/forgot-password"];
+const PUBLIC_EXACT_ROUTES = ["/"];
+const PUBLIC_PREFIX_ROUTES = [
+  "/login",
+  "/register",
+  "/forgot-password",
+  "/reset-password",
+  "/privacy",
+  "/terms",
+];
+const AUTH_GUEST_ONLY_ROUTES = ["/login", "/register", "/forgot-password"];
+const STAFF_ONLY_ROUTES = ["/students", "/face-recognition", "/departments"];
+
+function isPublicPath(pathname: string): boolean {
+  if (PUBLIC_EXACT_ROUTES.includes(pathname)) return true;
+  return PUBLIC_PREFIX_ROUTES.some((route) => pathname.startsWith(route));
+}
 
 export default function AuthGuard({ children }: { children: ReactNode }) {
-  const { user, loading, faceVerified } = useAuth();
+  const { user, profile, loading } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
   const [ready, setReady] = useState(false);
@@ -21,48 +34,55 @@ export default function AuthGuard({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!ready) return;
 
+    const publicRoute = isPublicPath(pathname);
+
     if (!user) {
-      const isPublic = publicRoutes.some((route) => pathname.startsWith(route)) || pathname === "/";
-      if (!isPublic && pathname !== "/") {
-        router.replace("/login");
+      if (!publicRoute) {
+        router.replace(`/login?next=${encodeURIComponent(pathname)}`);
       }
-    } else {
-      const isAuthOnly = authOnlyRoutes.some((route) => pathname.startsWith(route));
-      if (isAuthOnly && faceVerified) {
-        router.replace("/dashboard");
-        return;
-      }
-      if (!faceVerified && !pathname.startsWith("/face-verify")) {
-        router.replace("/face-verify");
-        return;
-      }
-      if (faceVerified && (pathname === "/" || pathname === "/login" || pathname === "/register" || pathname === "/forgot-password")) {
-        router.replace("/dashboard");
-        return;
-      }
+      return;
     }
-  }, [user, loading, faceVerified, ready, router, pathname]);
+
+    if (AUTH_GUEST_ONLY_ROUTES.some((route) => pathname.startsWith(route))) {
+      router.replace("/dashboard");
+      return;
+    }
+
+    if (
+      profile?.role === "student" &&
+      STAFF_ONLY_ROUTES.some((route) => pathname.startsWith(route))
+    ) {
+      router.replace("/dashboard");
+    }
+  }, [user, profile?.role, ready, router, pathname]);
 
   if (!ready || loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-violet-950 via-slate-900 to-indigo-950">
+      <div className="min-h-screen flex items-center justify-center bg-[#070B18]">
         <div className="flex flex-col items-center gap-4">
-          <div className="w-12 h-12 border-2 border-violet-500 border-t-transparent rounded-full animate-spin" />
-          <span className="text-sm text-violet-300 font-medium">Loading FaceTrack AI...</span>
+          <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-blue-600 via-violet-600 to-purple-600 p-0.5 shadow-lg shadow-blue-500/20">
+            <div className="w-full h-full rounded-[14px] bg-[#070B18] flex items-center justify-center">
+              <div className="w-5 h-5 border-2 border-cyan-400 border-t-transparent rounded-full animate-spin" />
+            </div>
+          </div>
+          <span className="text-sm text-slate-400 font-medium tracking-wide">
+            Initializing FaceTrack AI...
+          </span>
         </div>
       </div>
     );
   }
 
-  if (!user) {
-    const isPublic = publicRoutes.some((route) => pathname.startsWith(route)) || pathname === "/";
-    if (!isPublic) return null;
+  if (!user && !isPublicPath(pathname)) {
+    return null;
   }
 
-  if (user && !faceVerified) {
-    if (!pathname.startsWith("/face-verify") && !pathname.startsWith("/login") && !pathname.startsWith("/register") && !pathname.startsWith("/forgot-password")) {
-      return null;
-    }
+  if (
+    user &&
+    profile?.role === "student" &&
+    STAFF_ONLY_ROUTES.some((route) => pathname.startsWith(route))
+  ) {
+    return null;
   }
 
   return <>{children}</>;
