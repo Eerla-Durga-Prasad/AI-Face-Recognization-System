@@ -28,8 +28,15 @@ import {
   Database,
   ShieldCheck,
   AlertCircle,
+  CalendarDays,
+  Building2,
+  Layers,
+  GraduationCap,
+  Settings,
+  ClipboardCheck,
 } from "lucide-react";
 import { formatDate, getGreeting } from "@/lib/utils";
+import StudentFaceEnrollment from "@/components/StudentFaceEnrollment";
 import {
   ResponsiveContainer,
   AreaChart,
@@ -158,27 +165,41 @@ export default function DashboardPage() {
             <RefreshCw className="h-4 w-4" />
             Refresh
           </Button>
-          {role !== "student" && (
+          {role !== "student" ? (
             <Link href="/face-recognition">
               <Button size="sm">
                 <ScanFace className="h-4 w-4" />
                 Start Live Attendance
               </Button>
             </Link>
+          ) : (
+            <a href="#face-enrollment">
+              <Button size="sm">
+                <ScanFace className="h-4 w-4" />
+                {data?.systemStatus?.faceRegistered ? "Manage Face Status" : "Enroll Face"}
+              </Button>
+            </a>
           )}
         </div>
       </div>
 
       {/* KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        {role !== "student" ? (
-          <>
+      {role !== "student" ? (
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-4">
             <StatCard
-              title="Total Registered Students"
+              title="Total Students"
               value={data?.totalStudents ?? 0}
               subtitle={`${data?.enrolledFaces ?? 0} face templates enrolled`}
               icon={<Users className="h-5 w-5" />}
               color="blue"
+            />
+            <StatCard
+              title="Active Sessions"
+              value={data?.activeSessions ?? 0}
+              subtitle="Live attendance sessions"
+              icon={<Activity className="h-5 w-5" />}
+              color="cyan"
             />
             <StatCard
               title="Present Today"
@@ -201,40 +222,77 @@ export default function DashboardPage() {
               icon={<TrendingUp className="h-5 w-5" />}
               color="purple"
             />
-          </>
-        ) : (
-          <>
-            <StatCard
-              title="Attendance Percentage"
-              value={`${data?.attendancePercentage ?? 0}%`}
-              subtitle="Across recorded sessions"
-              icon={<TrendingUp className="h-5 w-5" />}
-              color="purple"
-            />
-            <StatCard
-              title="Sessions Present"
-              value={data?.present ?? 0}
-              subtitle={`${data?.late ?? 0} late`}
-              icon={<UserCheck className="h-5 w-5" />}
-              color="green"
-            />
-            <StatCard
-              title="Sessions Absent"
-              value={data?.absent ?? 0}
-              subtitle={`${data?.excused ?? 0} excused`}
-              icon={<UserX className="h-5 w-5" />}
-              color="red"
-            />
-            <StatCard
-              title="Biometric Enrollment"
-              value={data?.systemStatus?.faceRegistered ? "Registered" : "Pending"}
-              subtitle="Face verification status"
-              icon={<ShieldCheck className="h-5 w-5" />}
-              color="cyan"
-            />
-          </>
-        )}
-      </div>
+          </div>
+
+          {role === "admin" && data?.adminCounts && (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <StatCard
+                title="Total Teachers"
+                value={data.adminCounts.totalTeachers ?? 0}
+                subtitle="Authorized faculty accounts"
+                icon={<GraduationCap className="h-5 w-5" />}
+                color="cyan"
+              />
+              <StatCard
+                title="Total Departments"
+                value={data.adminCounts.totalDepartments ?? 0}
+                subtitle="Academic departments"
+                icon={<Building2 className="h-5 w-5" />}
+                color="blue"
+              />
+              <StatCard
+                title="Total Classes"
+                value={data.adminCounts.totalClasses ?? 0}
+                subtitle="Configured sections & cohorts"
+                icon={<Layers className="h-5 w-5" />}
+                color="purple"
+              />
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-4">
+          <StatCard
+            title="Attendance Percentage"
+            value={`${data?.attendancePercentage ?? 0}%`}
+            subtitle="Across recorded sessions"
+            icon={<TrendingUp className="h-5 w-5" />}
+            color="purple"
+          />
+          <StatCard
+            title="Sessions Present"
+            value={data?.present ?? 0}
+            subtitle="On-time check-ins"
+            icon={<UserCheck className="h-5 w-5" />}
+            color="green"
+          />
+          <StatCard
+            title="Late Sessions"
+            value={data?.late ?? 0}
+            subtitle="Marked late"
+            icon={<Clock className="h-5 w-5" />}
+            color="cyan"
+          />
+          <StatCard
+            title="Sessions Absent"
+            value={data?.absent ?? 0}
+            subtitle={`${data?.excused ?? 0} excused`}
+            icon={<UserX className="h-5 w-5" />}
+            color="red"
+          />
+          <StatCard
+            title="Biometric Enrollment"
+            value={data?.systemStatus?.faceRegistered ? "Enrolled" : "Pending"}
+            subtitle={
+              data?.biometrics?.biometricConsent
+                ? `${data?.biometrics?.sampleCount ?? 0} sample(s) saved`
+                : "Consent & camera setup"
+            }
+            icon={<ShieldCheck className="h-5 w-5" />}
+            color="blue"
+          />
+        </div>
+      )}
 
       {/* Quick Actions */}
       <Card>
@@ -246,22 +304,22 @@ export default function DashboardPage() {
             <>
               <Link
                 href="/face-recognition"
-                className="p-4 rounded-xl bg-[#0D1426] border border-slate-800 hover:border-cyan-500/40 transition-all flex items-center gap-3.5 group"
+                className="p-4 rounded-xl bg-navy-900 border border-slate-800 hover:border-cyan-500/40 transition-all flex items-center gap-3.5 group"
               >
                 <div className="p-2.5 rounded-xl bg-cyan-500/15 text-cyan-400">
                   <ScanFace className="h-5 w-5" />
                 </div>
                 <div>
                   <p className="text-sm font-semibold text-[#F8FAFC] group-hover:text-cyan-300 transition-colors">
-                    Start Live Attendance
+                    Face Scanner & Sessions
                   </p>
-                  <p className="text-xs text-[#94A3B8]">Open facial scanner</p>
+                  <p className="text-xs text-[#94A3B8]">Start live class scan</p>
                 </div>
               </Link>
 
               <Link
                 href="/students/register"
-                className="p-4 rounded-xl bg-[#0D1426] border border-slate-800 hover:border-blue-500/40 transition-all flex items-center gap-3.5 group"
+                className="p-4 rounded-xl bg-navy-900 border border-slate-800 hover:border-blue-500/40 transition-all flex items-center gap-3.5 group"
               >
                 <div className="p-2.5 rounded-xl bg-blue-500/15 text-blue-400">
                   <UserPlus className="h-5 w-5" />
@@ -273,53 +331,150 @@ export default function DashboardPage() {
                   <p className="text-xs text-[#94A3B8]">Enroll profile & face</p>
                 </div>
               </Link>
+
+              <Link
+                href="/attendance"
+                className="p-4 rounded-xl bg-navy-900 border border-slate-800 hover:border-emerald-500/40 transition-all flex items-center gap-3.5 group"
+              >
+                <div className="p-2.5 rounded-xl bg-emerald-500/15 text-emerald-400">
+                  <ClipboardCheck className="h-5 w-5" />
+                </div>
+                <div>
+                  <p className="text-sm font-semibold text-[#F8FAFC] group-hover:text-emerald-300 transition-colors">
+                    Attendance & Manual Entry
+                  </p>
+                  <p className="text-xs text-[#94A3B8]">Logs & fallback marking</p>
+                </div>
+              </Link>
+
+              {role === "admin" ? (
+                <Link
+                  href="/departments"
+                  className="p-4 rounded-xl bg-navy-900 border border-slate-800 hover:border-violet-500/40 transition-all flex items-center gap-3.5 group"
+                >
+                  <div className="p-2.5 rounded-xl bg-violet-500/15 text-violet-400">
+                    <Building2 className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <p className="text-sm font-semibold text-[#F8FAFC] group-hover:text-violet-300 transition-colors">
+                      Classes & Departments
+                    </p>
+                    <p className="text-xs text-[#94A3B8]">Manage cohorts & subjects</p>
+                  </div>
+                </Link>
+              ) : (
+                <Link
+                  href="/reports"
+                  className="p-4 rounded-xl bg-navy-900 border border-slate-800 hover:border-violet-500/40 transition-all flex items-center gap-3.5 group"
+                >
+                  <div className="p-2.5 rounded-xl bg-violet-500/15 text-violet-400">
+                    <FileText className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <p className="text-sm font-semibold text-[#F8FAFC] group-hover:text-violet-300 transition-colors">
+                      Generate Reports
+                    </p>
+                    <p className="text-xs text-[#94A3B8]">Export PDF / Excel</p>
+                  </div>
+                </Link>
+              )}
             </>
           ) : (
-            <Link
-              href="/profile"
-              className="p-4 rounded-xl bg-[#0D1426] border border-slate-800 hover:border-cyan-500/40 transition-all flex items-center gap-3.5"
-            >
-              <div className="p-2.5 rounded-xl bg-cyan-500/15 text-cyan-400">
-                <Users className="h-5 w-5" />
-              </div>
-              <div>
-                <p className="text-sm font-semibold text-[#F8FAFC]">My Profile</p>
-                <p className="text-xs text-[#94A3B8]">Update account info</p>
-              </div>
-            </Link>
+            <>
+              <a
+                href="#face-enrollment"
+                className="p-4 rounded-xl bg-navy-900 border border-slate-800 hover:border-cyan-500/40 transition-all flex items-center gap-3.5 group"
+              >
+                <div className="p-2.5 rounded-xl bg-cyan-500/15 text-cyan-400">
+                  <ScanFace className="h-5 w-5" />
+                </div>
+                <div>
+                  <p className="text-sm font-semibold text-[#F8FAFC] group-hover:text-cyan-300 transition-colors">
+                    {data?.systemStatus?.faceRegistered ? "Face Enrollment Status" : "Enroll Face"}
+                  </p>
+                  <p className="text-xs text-[#94A3B8]">Biometric consent & samples</p>
+                </div>
+              </a>
+
+              <Link
+                href="/attendance"
+                className="p-4 rounded-xl bg-navy-900 border border-slate-800 hover:border-emerald-500/40 transition-all flex items-center gap-3.5 group"
+              >
+                <div className="p-2.5 rounded-xl bg-emerald-500/15 text-emerald-400">
+                  <CalendarCheck className="h-5 w-5" />
+                </div>
+                <div>
+                  <p className="text-sm font-semibold text-[#F8FAFC] group-hover:text-emerald-300 transition-colors">
+                    Attendance History
+                  </p>
+                  <p className="text-xs text-[#94A3B8]">View all sessions</p>
+                </div>
+              </Link>
+
+              <Link
+                href="/reports"
+                className="p-4 rounded-xl bg-navy-900 border border-slate-800 hover:border-violet-500/40 transition-all flex items-center gap-3.5 group"
+              >
+                <div className="p-2.5 rounded-xl bg-violet-500/15 text-violet-400">
+                  <FileText className="h-5 w-5" />
+                </div>
+                <div>
+                  <p className="text-sm font-semibold text-[#F8FAFC] group-hover:text-violet-300 transition-colors">
+                    My Reports
+                  </p>
+                  <p className="text-xs text-[#94A3B8]">Download PDF / Excel</p>
+                </div>
+              </Link>
+
+              <Link
+                href="/profile"
+                className="p-4 rounded-xl bg-navy-900 border border-slate-800 hover:border-blue-500/40 transition-all flex items-center gap-3.5 group"
+              >
+                <div className="p-2.5 rounded-xl bg-blue-500/15 text-blue-400">
+                  <Users className="h-5 w-5" />
+                </div>
+                <div>
+                  <p className="text-sm font-semibold text-[#F8FAFC] group-hover:text-blue-300 transition-colors">
+                    My Profile
+                  </p>
+                  <p className="text-xs text-[#94A3B8]">Update account details</p>
+                </div>
+              </Link>
+            </>
           )}
-
-          <Link
-            href="/attendance"
-            className="p-4 rounded-xl bg-[#0D1426] border border-slate-800 hover:border-emerald-500/40 transition-all flex items-center gap-3.5 group"
-          >
-            <div className="p-2.5 rounded-xl bg-emerald-500/15 text-emerald-400">
-              <CalendarCheck className="h-5 w-5" />
-            </div>
-            <div>
-              <p className="text-sm font-semibold text-[#F8FAFC] group-hover:text-emerald-300 transition-colors">
-                View Attendance
-              </p>
-              <p className="text-xs text-[#94A3B8]">Filter logs & history</p>
-            </div>
-          </Link>
-
-          <Link
-            href="/reports"
-            className="p-4 rounded-xl bg-[#0D1426] border border-slate-800 hover:border-violet-500/40 transition-all flex items-center gap-3.5 group"
-          >
-            <div className="p-2.5 rounded-xl bg-violet-500/15 text-violet-400">
-              <FileText className="h-5 w-5" />
-            </div>
-            <div>
-              <p className="text-sm font-semibold text-[#F8FAFC] group-hover:text-violet-300 transition-colors">
-                Generate Reports
-              </p>
-              <p className="text-xs text-[#94A3B8]">Export PDF / Excel</p>
-            </div>
-          </Link>
         </div>
+
+        {role === "admin" && (
+          <div className="mt-4 pt-4 border-t border-slate-800/80 flex flex-wrap gap-2">
+            <Link href="/settings">
+              <Button size="sm" variant="secondary">
+                <Settings className="h-3.5 w-3.5" />
+                User Roles & System Settings
+              </Button>
+            </Link>
+            <Link href="/students">
+              <Button size="sm" variant="outline">
+                <Users className="h-3.5 w-3.5" />
+                Student Directory
+              </Button>
+            </Link>
+            <Link href="/reports">
+              <Button size="sm" variant="outline">
+                <FileText className="h-3.5 w-3.5" />
+                Reports
+              </Button>
+            </Link>
+          </div>
+        )}
       </Card>
+
+      {/* Student Face Enrollment & Monthly Attendance Calendar */}
+      {role === "student" && (
+        <div className="space-y-6">
+          <StudentFaceEnrollment onStatusChanged={loadDashboard} />
+          <StudentAttendanceCalendar records={data?.attendanceCalendar || []} />
+        </div>
+      )}
 
       {/* Charts Row */}
       <div className="grid lg:grid-cols-3 gap-6">
@@ -433,7 +588,7 @@ export default function DashboardPage() {
           )}
 
           {/* Live System Status */}
-          <div className="rounded-xl bg-[#0D1426] border border-slate-800 p-3.5 space-y-2">
+          <div className="rounded-xl bg-navy-900 border border-slate-800 p-3.5 space-y-2">
             <div className="flex items-center justify-between text-xs">
               <span className="text-[#94A3B8] inline-flex items-center gap-1.5">
                 <Database className="h-3.5 w-3.5 text-cyan-400" />
@@ -483,16 +638,19 @@ export default function DashboardPage() {
               {data.recentLogs.slice(0, 6).map((log: any) => (
                 <div
                   key={log.id}
-                  className="flex items-center justify-between gap-3 p-3 rounded-xl bg-[#0D1426] border border-slate-800/80"
+                  className="flex items-center justify-between gap-3 p-3 rounded-xl bg-navy-900 border border-slate-800/80"
                 >
                   <div className="min-w-0">
                     <p className="text-sm font-medium text-[#F8FAFC] truncate">
-                      {log.students?.profiles?.full_name ||
-                        log.subjects?.name ||
-                        `Roll ${log.students?.roll_number || "-"}`}
+                      {log.students?.display_name ||
+                        log.students?.profiles?.full_name ||
+                        log.students?.full_name ||
+                        (log.students?.roll_number
+                          ? `Roll ${log.students.roll_number}`
+                          : log.subjects?.name || "Student")}
                     </p>
                     <p className="text-xs text-[#94A3B8] truncate">
-                      {log.date} • {log.time}
+                      {formatDate(log.date)} • {log.time}
                       {log.subjects?.name ? ` • ${log.subjects.name}` : ""}
                     </p>
                   </div>
@@ -562,7 +720,7 @@ export default function DashboardPage() {
                 data.recentRegistrations.slice(0, 4).map((s: any) => (
                   <div
                     key={s.id}
-                    className="flex items-center justify-between gap-3 p-2.5 rounded-xl bg-[#0D1426] border border-slate-800/80 text-xs"
+                    className="flex items-center justify-between gap-3 p-2.5 rounded-xl bg-navy-900 border border-slate-800/80 text-xs"
                   >
                     <div className="min-w-0">
                       <p className="font-medium text-white truncate">{s.name}</p>
@@ -585,19 +743,19 @@ export default function DashboardPage() {
             </h2>
             {data?.studentRecord ? (
               <div className="space-y-3 text-sm">
-                <div className="flex justify-between p-3 rounded-xl bg-[#0D1426] border border-slate-800">
+                <div className="flex justify-between p-3 rounded-xl bg-navy-900 border border-slate-800">
                   <span className="text-[#94A3B8]">Roll Number</span>
                   <span className="font-mono text-white">
                     {data.studentRecord.roll_number}
                   </span>
                 </div>
-                <div className="flex justify-between p-3 rounded-xl bg-[#0D1426] border border-slate-800">
+                <div className="flex justify-between p-3 rounded-xl bg-navy-900 border border-slate-800">
                   <span className="text-[#94A3B8]">Department</span>
                   <span className="text-white">
                     {data.studentRecord.departments?.name || "N/A"}
                   </span>
                 </div>
-                <div className="flex justify-between p-3 rounded-xl bg-[#0D1426] border border-slate-800">
+                <div className="flex justify-between p-3 rounded-xl bg-navy-900 border border-slate-800">
                   <span className="text-[#94A3B8]">Academic Cohort</span>
                   <span className="text-white">
                     Year {data.studentRecord.year} • Sem {data.studentRecord.semester} • Sec{" "}
@@ -616,5 +774,121 @@ export default function DashboardPage() {
         )}
       </div>
     </div>
+  );
+}
+
+function StudentAttendanceCalendar({
+  records,
+}: {
+  records: Array<{ date: string; status: string; subject?: string }>;
+}) {
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = now.getMonth();
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const startWeekday = new Date(year, month, 1).getDay();
+  const monthLabel = now.toLocaleDateString("en-US", { month: "long", year: "numeric" });
+
+  const statusByDate = new Map<string, { status: string; subject?: string }>();
+  for (const r of records) {
+    if (r.date && !statusByDate.has(r.date)) {
+      statusByDate.set(r.date, r);
+    }
+  }
+
+  const cells: Array<{ day: number | null; dateStr?: string }> = [];
+  for (let i = 0; i < startWeekday; i++) cells.push({ day: null });
+  for (let d = 1; d <= daysInMonth; d++) {
+    const dateStr = `${year}-${String(month + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+    cells.push({ day: d, dateStr });
+  }
+
+  const statusStyle = (status?: string) => {
+    if (status === "present") return "bg-emerald-500/20 border-emerald-500/40 text-emerald-300";
+    if (status === "late") return "bg-amber-500/20 border-amber-500/40 text-amber-300";
+    if (status === "absent") return "bg-red-500/20 border-red-500/40 text-red-300";
+    if (status === "excused") return "bg-cyan-500/20 border-cyan-500/40 text-cyan-300";
+    return "bg-navy-900 border-slate-800/80 text-slate-400";
+  };
+
+  return (
+    <Card className="space-y-4">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <CalendarDays className="h-5 w-5 text-cyan-400" />
+          <div>
+            <h2 className="text-base sm:text-lg font-semibold text-[#F8FAFC]">
+              Attendance Calendar — {monthLabel}
+            </h2>
+            <p className="text-xs text-[#94A3B8]">
+              Daily status synced from your recorded Supabase attendance
+            </p>
+          </div>
+        </div>
+        <div className="flex flex-wrap gap-2 text-[11px]">
+          <span className="inline-flex items-center gap-1 text-emerald-300">
+            <span className="w-2.5 h-2.5 rounded-sm bg-emerald-500/40 border border-emerald-400" />
+            Present
+          </span>
+          <span className="inline-flex items-center gap-1 text-amber-300">
+            <span className="w-2.5 h-2.5 rounded-sm bg-amber-500/40 border border-amber-400" />
+            Late
+          </span>
+          <span className="inline-flex items-center gap-1 text-red-300">
+            <span className="w-2.5 h-2.5 rounded-sm bg-red-500/40 border border-red-400" />
+            Absent
+          </span>
+          <span className="inline-flex items-center gap-1 text-cyan-300">
+            <span className="w-2.5 h-2.5 rounded-sm bg-cyan-500/40 border border-cyan-400" />
+            Excused
+          </span>
+        </div>
+      </div>
+
+      {records.length === 0 ? (
+        <EmptyState
+          icon={<CalendarDays className="h-7 w-7" />}
+          title="No attendance calendar entries yet"
+          description="Your daily check-in statuses will populate here once your attendance is recorded."
+        />
+      ) : (
+        <div className="grid grid-cols-7 gap-1.5 sm:gap-2">
+          {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((wd) => (
+            <div
+              key={wd}
+              className="text-center text-[11px] font-semibold text-[#94A3B8] py-1"
+            >
+              {wd}
+            </div>
+          ))}
+          {cells.map((cell, idx) => {
+            if (!cell.day || !cell.dateStr) {
+              return <div key={`empty-${idx}`} className="h-10 sm:h-11" />;
+            }
+            const entry = statusByDate.get(cell.dateStr);
+            return (
+              <div
+                key={cell.dateStr}
+                title={
+                  entry
+                    ? `${cell.dateStr}: ${entry.status} (${entry.subject || "Session"})`
+                    : `${cell.dateStr}: No record`
+                }
+                className={`h-10 sm:h-11 rounded-xl border flex flex-col items-center justify-center text-xs font-medium ${statusStyle(
+                  entry?.status
+                )}`}
+              >
+                <span>{cell.day}</span>
+                {entry && (
+                  <span className="text-[9px] uppercase tracking-tighter leading-none">
+                    {entry.status.slice(0, 3)}
+                  </span>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </Card>
   );
 }

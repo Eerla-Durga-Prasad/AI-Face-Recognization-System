@@ -4,8 +4,8 @@ import { FileText, ArrowLeft } from "lucide-react";
 
 export default function TermsOfServicePage() {
   return (
-    <div className="min-h-screen bg-[#070B18] text-[#F8FAFC]">
-      <header className="border-b border-slate-800/80 bg-[#070B18]/90 backdrop-blur-xl">
+    <div className="min-h-screen bg-navy-950 text-[#F8FAFC]">
+      <header className="border-b border-slate-800/80 bg-navy-950/90 backdrop-blur-xl">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
           <BrandLogo />
           <Link

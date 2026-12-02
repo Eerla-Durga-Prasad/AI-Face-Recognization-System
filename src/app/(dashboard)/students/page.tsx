@@ -112,20 +112,29 @@ function StudentsContent() {
   }, [students, searchQuery, departmentFilter, yearFilter, sortBy]);
 
   const totalPages = Math.max(1, Math.ceil(filteredStudents.length / PAGE_SIZE));
+  const currentPage = Math.min(page, totalPages);
   const pagedStudents = filteredStudents.slice(
-    (page - 1) * PAGE_SIZE,
-    page * PAGE_SIZE
+    (currentPage - 1) * PAGE_SIZE,
+    currentPage * PAGE_SIZE
   );
 
   useEffect(() => {
     setPage(1);
   }, [searchQuery, departmentFilter, yearFilter, sortBy]);
 
+  useEffect(() => {
+    if (page > totalPages) {
+      setPage(totalPages);
+    }
+  }, [page, totalPages]);
+
   const handleExportCSV = () => {
     if (filteredStudents.length === 0) {
       toast.info("No student records to export");
       return;
     }
+    const now = new Date();
+    const localDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
     downloadCSV(
       filteredStudents.map((s) => ({
         Name: s.display_name,
@@ -140,7 +149,7 @@ function StudentsContent() {
         Status: s.enrollment_status || "active",
         RegisteredAt: formatDate(s.created_at),
       })),
-      `students-directory-${new Date().toISOString().split("T")[0]}`
+      `students-directory-${localDate}`
     );
     toast.success("Students CSV downloaded");
   };
@@ -160,6 +169,8 @@ function StudentsContent() {
       toast.success(res.data.message || "Student record updated");
       setDeleteTarget(null);
       await fetchData();
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to update student record");
     } finally {
       setDeleting(false);
     }
@@ -268,8 +279,8 @@ function StudentsContent() {
         ) : (
           <>
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[720px]">
-                <thead className="bg-[#0D1426] border-b border-slate-800">
+              <table className="w-full min-w-180">
+                <thead className="bg-navy-900 border-b border-slate-800">
                   <tr>
                     <th className="px-5 py-3.5 text-left text-xs font-semibold text-[#94A3B8] uppercase">
                       Student
@@ -295,7 +306,7 @@ function StudentsContent() {
                   {pagedStudents.map((student) => (
                     <tr
                       key={student.id}
-                      className="hover:bg-white/[0.02] transition-colors"
+                      className="hover:bg-white/2 transition-colors"
                     >
                       <td className="px-5 py-3.5">
                         <div className="flex items-center gap-3">
@@ -383,27 +394,27 @@ function StudentsContent() {
             {/* Pagination */}
             <div className="px-5 py-3.5 border-t border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-[#94A3B8]">
               <span>
-                Showing {(page - 1) * PAGE_SIZE + 1}–
-                {Math.min(page * PAGE_SIZE, filteredStudents.length)} of{" "}
+                Showing {(currentPage - 1) * PAGE_SIZE + 1}–
+                {Math.min(currentPage * PAGE_SIZE, filteredStudents.length)} of{" "}
                 {filteredStudents.length}
               </span>
               <div className="flex items-center gap-2">
                 <Button
                   size="sm"
                   variant="secondary"
-                  disabled={page <= 1}
-                  onClick={() => setPage((p) => p - 1)}
+                  disabled={currentPage <= 1}
+                  onClick={() => setPage(currentPage - 1)}
                 >
                   Previous
                 </Button>
                 <span>
-                  Page {page} of {totalPages}
+                  Page {currentPage} of {totalPages}
                 </span>
                 <Button
                   size="sm"
                   variant="secondary"
-                  disabled={page >= totalPages}
-                  onClick={() => setPage((p) => p + 1)}
+                  disabled={currentPage >= totalPages}
+                  onClick={() => setPage(currentPage + 1)}
                 >
                   Next
                 </Button>
@@ -444,24 +455,24 @@ function StudentsContent() {
             </div>
 
             <div className="grid grid-cols-2 gap-3 text-xs">
-              <div className="p-3 rounded-xl bg-[#0D1426] border border-slate-800">
+              <div className="p-3 rounded-xl bg-navy-900 border border-slate-800">
                 <p className="text-[#94A3B8]">Roll Number</p>
                 <p className="text-white font-mono mt-0.5">{viewStudent.roll_number}</p>
               </div>
-              <div className="p-3 rounded-xl bg-[#0D1426] border border-slate-800">
+              <div className="p-3 rounded-xl bg-navy-900 border border-slate-800">
                 <p className="text-[#94A3B8]">Registration No</p>
                 <p className="text-white font-mono mt-0.5">
                   {viewStudent.registration_number || "N/A"}
                 </p>
               </div>
-              <div className="p-3 rounded-xl bg-[#0D1426] border border-slate-800">
+              <div className="p-3 rounded-xl bg-navy-900 border border-slate-800">
                 <p className="text-[#94A3B8]">Department / Branch</p>
                 <p className="text-white mt-0.5">
                   {viewStudent.departments?.name || "N/A"}
                   {viewStudent.branch ? ` (${viewStudent.branch})` : ""}
                 </p>
               </div>
-              <div className="p-3 rounded-xl bg-[#0D1426] border border-slate-800">
+              <div className="p-3 rounded-xl bg-navy-900 border border-slate-800">
                 <p className="text-[#94A3B8]">Year / Sem / Section</p>
                 <p className="text-white mt-0.5">
                   Yr {viewStudent.year} • Sem {viewStudent.semester} • Sec{" "}
@@ -516,7 +527,7 @@ function StudentsContent() {
           </p>
 
           <div className="space-y-2.5">
-            <label className="flex items-start gap-3 p-3.5 rounded-xl bg-[#0D1426] border border-slate-800 cursor-pointer">
+            <label className="flex items-start gap-3 p-3.5 rounded-xl bg-navy-900 border border-slate-800 cursor-pointer">
               <input
                 type="radio"
                 name="deleteMode"
@@ -535,7 +546,7 @@ function StudentsContent() {
               </div>
             </label>
 
-            <label className="flex items-start gap-3 p-3.5 rounded-xl bg-[#0D1426] border border-slate-800 cursor-pointer">
+            <label className="flex items-start gap-3 p-3.5 rounded-xl bg-navy-900 border border-slate-800 cursor-pointer">
               <input
                 type="radio"
                 name="deleteMode"
@@ -579,6 +590,7 @@ function StudentsContent() {
 
           <div className="flex justify-end gap-2 pt-2">
             <Button
+              type="button"
               variant="outline"
               onClick={() => setDeleteTarget(null)}
               disabled={deleting}
@@ -626,6 +638,10 @@ function EditStudentModal({
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!form.fullName.trim() || !form.rollNumber.trim()) {
+      toast.error("Full Name and Roll Number are required.");
+      return;
+    }
     setSaving(true);
     try {
       const res = await apiFetch("/api/students", {
@@ -633,6 +649,13 @@ function EditStudentModal({
         body: JSON.stringify({
           id: student.id,
           ...form,
+          fullName: form.fullName.trim(),
+          rollNumber: form.rollNumber.trim(),
+          registrationNumber: form.registrationNumber.trim(),
+          email: form.email.trim(),
+          phone: form.phone.trim(),
+          branch: form.branch.trim(),
+          section: form.section.trim() || "A",
         }),
       });
       if (!res.ok) {
@@ -641,6 +664,8 @@ function EditStudentModal({
       }
       toast.success("Student updated successfully");
       onSaved();
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to update student");
     } finally {
       setSaving(false);
     }
@@ -732,7 +757,7 @@ function EditStudentModal({
         </div>
 
         <div className="flex justify-end gap-2 pt-2">
-          <Button variant="outline" onClick={onClose} disabled={saving}>
+          <Button type="button" variant="outline" onClick={onClose} disabled={saving}>
             Cancel
           </Button>
           <Button type="submit" loading={saving}>

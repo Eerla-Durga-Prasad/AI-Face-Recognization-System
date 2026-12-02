@@ -24,7 +24,7 @@ import {
   EmptyState,
   Skeleton,
 } from "@/components/ui";
-import type { Department, Subject, ClassGroup } from "@/types";
+import type { Department, Subject, ClassGroup, Profile } from "@/types";
 
 export default function DepartmentsPage() {
   const { profile } = useAuth();
@@ -33,6 +33,7 @@ export default function DepartmentsPage() {
   const [departments, setDepartments] = useState<Department[]>([]);
   const [subjects, setSubjects] = useState<Subject[]>([]);
   const [classes, setClasses] = useState<ClassGroup[]>([]);
+  const [teachers, setTeachers] = useState<Profile[]>([]);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<"departments" | "subjects" | "classes">(
     "departments"
@@ -58,10 +59,18 @@ export default function DepartmentsPage() {
       if (dRes.ok && Array.isArray(dRes.data.data)) setDepartments(dRes.data.data);
       if (sRes.ok && Array.isArray(sRes.data.data)) setSubjects(sRes.data.data);
       if (cRes.ok && Array.isArray(cRes.data.data)) setClasses(cRes.data.data);
+      if (isAdmin) {
+        const uRes = await apiFetch<Profile[]>("/api/users");
+        if (uRes.ok && Array.isArray(uRes.data.data)) {
+          setTeachers(
+            uRes.data.data.filter((u) => u.role === "teacher" || u.role === "admin")
+          );
+        }
+      }
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [isAdmin]);
 
   useEffect(() => {
     loadAll();
@@ -154,7 +163,7 @@ export default function DepartmentsPage() {
             className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium transition-colors cursor-pointer ${
               activeTab === tab.id
                 ? "bg-blue-600/20 text-cyan-300 border border-cyan-500/30"
-                : "text-[#94A3B8] hover:text-white hover:bg-white/[0.05]"
+                : "text-[#94A3B8] hover:text-white hover:bg-white/5"
             }`}
           >
             <tab.icon className="h-4 w-4" />
@@ -265,6 +274,11 @@ export default function DepartmentsPage() {
                 <p className="text-xs text-[#94A3B8]">
                   Dept: {cls.departments?.name || "General"}
                 </p>
+                {(cls as any).profiles?.full_name && (
+                  <p className="text-xs text-cyan-300">
+                    Teacher: {(cls as any).profiles.full_name}
+                  </p>
+                )}
               </Card>
             ))}
           </div>
@@ -296,6 +310,7 @@ export default function DepartmentsPage() {
       {classModalOpen && (
         <ClassFormModal
           departments={departments}
+          teachers={teachers}
           onClose={() => setClassModalOpen(false)}
           onSaved={() => {
             setClassModalOpen(false);
@@ -483,10 +498,12 @@ function SubjectFormModal({
 
 function ClassFormModal({
   departments,
+  teachers,
   onClose,
   onSaved,
 }: {
   departments: Department[];
+  teachers: Profile[];
   onClose: () => void;
   onSaved: () => void;
 }) {
@@ -495,6 +512,7 @@ function ClassFormModal({
   const [year, setYear] = useState(1);
   const [semester, setSemester] = useState(1);
   const [departmentId, setDepartmentId] = useState("");
+  const [teacherId, setTeacherId] = useState("");
   const [saving, setSaving] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -509,6 +527,7 @@ function ClassFormModal({
           year,
           semester,
           departmentId: departmentId || null,
+          teacherId: teacherId || null,
         }),
       });
       if (!res.ok) {
@@ -544,6 +563,18 @@ function ClassFormModal({
             </option>
           ))}
         </Select>
+        <Select
+          label="Assigned Teacher"
+          value={teacherId}
+          onChange={(e) => setTeacherId(e.target.value)}
+        >
+          <option value="">Default / Self</option>
+          {teachers.map((t) => (
+            <option key={t.id} value={t.id}>
+              {t.full_name} ({t.role})
+            </option>
+          ))}
+        </Select>
         <div className="grid grid-cols-3 gap-2">
           <Select
             label="Year"
@@ -575,7 +606,7 @@ function ClassFormModal({
           />
         </div>
         <div className="flex justify-end gap-2 pt-2">
-          <Button variant="outline" onClick={onClose} disabled={saving}>
+          <Button type="button" variant="outline" onClick={onClose} disabled={saving}>
             Cancel
           </Button>
           <Button type="submit" loading={saving}>

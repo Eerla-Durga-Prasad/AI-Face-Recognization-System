@@ -59,13 +59,13 @@ function LoginForm() {
   const displayedError = error || authConfigError;
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-[#070B18] p-4 relative overflow-hidden">
+    <div className="min-h-screen flex items-center justify-center bg-navy-950 p-4 relative overflow-hidden">
       <div
-        className="pointer-events-none absolute top-1/4 left-1/4 w-80 h-80 bg-[#2563EB]/15 rounded-full blur-3xl"
+        className="pointer-events-none absolute top-1/4 left-1/4 w-80 h-80 bg-primary-600/15 rounded-full blur-3xl"
         aria-hidden="true"
       />
       <div
-        className="pointer-events-none absolute bottom-1/4 right-1/4 w-80 h-80 bg-[#8B5CF6]/15 rounded-full blur-3xl"
+        className="pointer-events-none absolute bottom-1/4 right-1/4 w-80 h-80 bg-violet-500/15 rounded-full blur-3xl"
         aria-hidden="true"
       />
 
@@ -86,7 +86,7 @@ function LoginForm() {
           <form onSubmit={handleSubmit} className="space-y-5" noValidate>
             {displayedError && (
               <div className="p-3.5 rounded-xl bg-red-500/10 border border-red-500/30 text-red-300 text-sm flex items-start gap-2.5">
-                <AlertCircle className="h-4 w-4 text-red-400 flex-shrink-0 mt-0.5" />
+                <AlertCircle className="h-4 w-4 text-red-400 shrink-0 mt-0.5" />
                 <span>{displayedError}</span>
               </div>
             )}
@@ -172,7 +172,7 @@ export default function LoginPage() {
   return (
     <Suspense
       fallback={
-        <div className="min-h-screen bg-[#070B18] flex items-center justify-center">
+        <div className="min-h-screen bg-navy-950 flex items-center justify-center">
           <div className="w-8 h-8 border-2 border-cyan-400 border-t-transparent rounded-full animate-spin" />
         </div>
       }

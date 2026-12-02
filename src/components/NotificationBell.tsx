@@ -61,18 +61,32 @@ export default function NotificationBell() {
         setOpen(false);
       }
     };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setOpen(false);
+      }
+    };
     document.addEventListener("mousedown", onClickOutside);
-    return () => document.removeEventListener("mousedown", onClickOutside);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onClickOutside);
+      document.removeEventListener("keydown", onKeyDown);
+    };
   }, []);
 
   const markRead = async (id?: string) => {
-    await apiFetch("/api/notifications", {
-      method: "PATCH",
-      body: JSON.stringify(id ? { id } : { markAllRead: true }),
-    });
-    setNotifications((prev) =>
-      prev.map((n) => (!id || n.id === id ? { ...n, read: true } : n))
-    );
+    try {
+      const res = await apiFetch("/api/notifications", {
+        method: "PATCH",
+        body: JSON.stringify(id ? { id } : { markAllRead: true }),
+      });
+      if (!res.ok) return;
+      setNotifications((prev) =>
+        prev.map((n) => (!id || n.id === id ? { ...n, read: true } : n))
+      );
+    } catch {
+      // ignore transient mark-read failures cleanly
+    }
   };
 
   const unreadCount = notifications.filter((n) => !n.read).length;
@@ -96,18 +110,20 @@ export default function NotificationBell() {
         type="button"
         onClick={() => setOpen((prev) => !prev)}
         aria-label="Notifications"
-        className="relative p-2 rounded-xl text-slate-300 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
+        aria-expanded={open}
+        aria-haspopup="true"
+        className="relative p-2 rounded-xl text-slate-300 hover:text-white hover:bg-white/6 transition-colors cursor-pointer"
       >
         <Bell className="h-5 w-5" />
         {unreadCount > 0 && (
-          <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-gradient-to-r from-blue-500 to-violet-500 text-[10px] font-bold text-white flex items-center justify-center">
+          <span className="absolute -top-0.5 -right-0.5 min-w-4.5 h-4.5 px-1 rounded-full bg-linear-to-r from-blue-500 to-violet-500 text-[10px] font-bold text-white flex items-center justify-center">
             {unreadCount > 9 ? "9+" : unreadCount}
           </span>
         )}
       </button>
 
       {open && (
-        <div className="absolute right-0 top-full mt-2 w-80 sm:w-96 bg-[#111B32] border border-slate-700/80 rounded-2xl shadow-2xl overflow-hidden z-50">
+        <div className="absolute right-0 top-full mt-2 w-80 sm:w-96 bg-navy-800 border border-slate-700/80 rounded-2xl shadow-2xl overflow-hidden z-50">
           <div className="px-4 py-3 border-b border-slate-800 flex items-center justify-between">
             <div>
               <p className="text-sm font-semibold text-[#F8FAFC]">Notifications</p>
@@ -144,18 +160,18 @@ export default function NotificationBell() {
                   onClick={() => !notif.read && markRead(notif.id)}
                   className={`w-full text-left p-3.5 flex items-start gap-3 transition-colors cursor-pointer ${
                     notif.read
-                      ? "bg-transparent hover:bg-white/[0.03]"
-                      : "bg-blue-500/[0.06] hover:bg-blue-500/[0.1]"
+                      ? "bg-transparent hover:bg-white/3"
+                      : "bg-blue-500/6 hover:bg-blue-500/10"
                   }`}
                 >
-                  <div className="mt-0.5 flex-shrink-0">{getIcon(notif.type)}</div>
+                  <div className="mt-0.5 shrink-0">{getIcon(notif.type)}</div>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-2">
                       <p className="text-xs font-semibold text-[#F8FAFC] truncate">
                         {notif.title}
                       </p>
                       {!notif.read && (
-                        <span className="w-2 h-2 rounded-full bg-cyan-400 flex-shrink-0" />
+                        <span className="w-2 h-2 rounded-full bg-cyan-400 shrink-0" />
                       )}
                     </div>
                     <p className="text-xs text-[#94A3B8] mt-0.5 line-clamp-2">

@@ -1,6 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAuth } from "@/lib/auth-server";
-import { isSchemaMissingError, normalizeStudentRecord } from "@/lib/db-helpers";
+import {
+  getTeacherAssignedClassIds,
+  isSchemaMissingError,
+  normalizeStudentRecord,
+  resolveStudentForAuthUser,
+} from "@/lib/db-helpers";
 import { isServiceRoleConfigured } from "@/lib/supabase-server";
 
 export const dynamic = "force-dynamic";
@@ -9,7 +14,7 @@ export async function GET(request: NextRequest) {
   try {
     const authResult = await requireAuth(request);
     if ("errorResponse" in authResult) return authResult.errorResponse;
-    const { profile, db, user } = authResult.auth;
+    const { profile, db, serviceDb, user } = authResult.auth;
 
     const today = new Date().toISOString().split("T")[0];
     const weekStartDate = new Date();
@@ -18,11 +23,13 @@ export async function GET(request: NextRequest) {
 
     // Student-scoped dashboard
     if (profile.role === "student") {
-      const { data: studentRecord } = await db
-        .from("students")
-        .select("*, departments(*), classes(*)")
-        .eq("user_id", user.id)
-        .maybeSingle();
+      const reader = serviceDb || db;
+      const studentRecord = await resolveStudentForAuthUser(
+        db,
+        serviceDb,
+        user.id,
+        user.email
+      );
 
       if (!studentRecord) {
         return NextResponse.json({
@@ -39,10 +46,19 @@ export async function GET(request: NextRequest) {
             attendancePercentage: 0,
             activeSessions: 0,
             weeklyData: [],
+            attendanceCalendar: [],
             departmentStats: [],
             recentLogs: [],
             recentRegistrations: [],
             studentRecord: null,
+            biometrics: {
+              linked: false,
+              faceRegistered: false,
+              biometricConsent: false,
+              biometricConsentAt: null,
+              faceUpdatedAt: null,
+              sampleCount: 0,
+            },
             systemStatus: {
               databaseConnected: true,
               serviceRoleConfigured: isServiceRoleConfigured(),
@@ -52,23 +68,39 @@ export async function GET(request: NextRequest) {
         });
       }
 
-      const { data: myAttendance } = await db
-        .from("attendance")
-        .select("*, subjects(name, code), classes(name, section)")
-        .eq("student_id", studentRecord.id)
-        .order("date", { ascending: false })
-        .order("time", { ascending: false });
+      const [{ data: myAttendance }, { count: sampleCount }] = await Promise.all([
+        reader
+          .from("attendance")
+          .select("*, subjects(name, code), classes(name, section)")
+          .eq("student_id", studentRecord.id)
+          .order("date", { ascending: false })
+          .order("time", { ascending: false }),
+        reader
+          .from("face_samples")
+          .select("id", { count: "exact", head: true })
+          .eq("student_id", studentRecord.id),
+      ]);
 
       const rows = myAttendance || [];
-      const presentCount = rows.filter(
-        (r) => r.status === "present" || r.status === "late"
-      ).length;
-      const absentCount = rows.filter((r) => r.status === "absent").length;
+      const presentOnlyCount = rows.filter((r) => r.status === "present").length;
       const lateCount = rows.filter((r) => r.status === "late").length;
+      const absentCount = rows.filter((r) => r.status === "absent").length;
       const excusedCount = rows.filter((r) => r.status === "excused").length;
+      const effectivePresent = presentOnlyCount + lateCount;
       const totalSessions = rows.length;
 
       const weeklyData = buildWeeklySeries(rows, 7);
+      const attendanceCalendar = rows.slice(0, 90).map((r) => ({
+        date: r.date,
+        status: r.status,
+        subject: r.subjects?.name || "General",
+        time: r.time,
+      }));
+
+      const normalizedStudent = normalizeStudentRecord({
+        ...studentRecord,
+        profiles: profile,
+      });
 
       return NextResponse.json({
         success: true,
@@ -77,20 +109,29 @@ export async function GET(request: NextRequest) {
           totalStudents: 1,
           enrolledFaces: studentRecord.face_registered ? 1 : 0,
           todayAttendance: rows.filter((r) => r.date === today).length,
-          present: presentCount,
+          present: presentOnlyCount,
           absent: absentCount,
           late: lateCount,
           excused: excusedCount,
           attendancePercentage:
             totalSessions > 0
-              ? Math.round((presentCount / totalSessions) * 100)
+              ? Math.round((effectivePresent / totalSessions) * 100)
               : 0,
           activeSessions: 0,
           weeklyData,
+          attendanceCalendar,
           departmentStats: [],
           recentLogs: rows.slice(0, 10),
           recentRegistrations: [],
-          studentRecord: normalizeStudentRecord(studentRecord),
+          studentRecord: normalizedStudent,
+          biometrics: {
+            linked: true,
+            faceRegistered: Boolean(studentRecord.face_registered),
+            biometricConsent: Boolean(studentRecord.biometric_consent),
+            biometricConsentAt: studentRecord.biometric_consent_at || null,
+            faceUpdatedAt: studentRecord.face_embedding_updated_at || null,
+            sampleCount: sampleCount ?? 0,
+          },
           systemStatus: {
             databaseConnected: true,
             serviceRoleConfigured: isServiceRoleConfigured(),
@@ -100,34 +141,77 @@ export async function GET(request: NextRequest) {
       });
     }
 
-    // Admin / Teacher dashboard
-    const [studentsRes, weekAttRes, deptsRes, recentLogsRes] = await Promise.all([
-      db
-        .from("students")
-        .select(
-          "*, profiles!students_user_id_fkey(full_name, email, avatar_url), departments(id, name, code)"
-        )
-        .order("created_at", { ascending: false }),
-      db
-        .from("attendance")
-        .select("id, student_id, date, time, status, confidence_score")
-        .gte("date", weekStart)
-        .lte("date", today),
-      db.from("departments").select("id, name, code").order("name"),
-      db
-        .from("attendance")
-        .select(
-          `
-          id, student_id, date, time, status, confidence_score, created_at,
-          students!attendance_student_id_fkey(
-            id, roll_number, department_id,
-            profiles!students_user_id_fkey(full_name, email)
-          ),
-          subjects(name, code)
+    // Teacher-scoped or Admin-wide dashboard
+    const assignedClassIds =
+      profile.role === "teacher" ? await getTeacherAssignedClassIds(db, user.id) : null;
+
+    if (assignedClassIds && assignedClassIds.length === 0) {
+      return NextResponse.json({
+        success: true,
+        role: profile.role,
+        data: {
+          totalStudents: 0,
+          enrolledFaces: 0,
+          todayAttendance: 0,
+          present: 0,
+          absent: 0,
+          late: 0,
+          excused: 0,
+          attendancePercentage: 0,
+          activeSessions: 0,
+          weeklyData: buildWeeklySeries([], 7),
+          departmentStats: [],
+          recentLogs: [],
+          recentRegistrations: [],
+          adminCounts: null,
+          systemStatus: {
+            databaseConnected: true,
+            serviceRoleConfigured: isServiceRoleConfigured(),
+            sessionsTableAvailable: true,
+          },
+        },
+      });
+    }
+
+    let studentsQuery = db
+      .from("students")
+      .select(
+        "*, profiles!students_user_id_fkey(full_name, email, avatar_url), departments(id, name, code)"
+      )
+      .order("created_at", { ascending: false });
+
+    let weekAttQuery = db
+      .from("attendance")
+      .select("id, student_id, date, time, status, confidence_score")
+      .gte("date", weekStart)
+      .lte("date", today);
+
+    let recentLogsQuery = db
+      .from("attendance")
+      .select(
         `
-        )
-        .order("created_at", { ascending: false })
-        .limit(8),
+        id, student_id, date, time, status, confidence_score, created_at,
+        students!attendance_student_id_fkey(
+          id, roll_number, full_name, department_id,
+          profiles!students_user_id_fkey(full_name, email)
+        ),
+        subjects(name, code)
+      `
+      )
+      .order("created_at", { ascending: false })
+      .limit(8);
+
+    if (assignedClassIds) {
+      studentsQuery = studentsQuery.in("class_id", assignedClassIds);
+      weekAttQuery = weekAttQuery.in("class_id", assignedClassIds);
+      recentLogsQuery = recentLogsQuery.in("class_id", assignedClassIds);
+    }
+
+    const [studentsRes, weekAttRes, deptsRes, recentLogsRes] = await Promise.all([
+      studentsQuery,
+      weekAttQuery,
+      db.from("departments").select("id, name, code").order("name"),
+      recentLogsQuery,
     ]);
 
     if (studentsRes.error) throw studentsRes.error;
@@ -136,7 +220,6 @@ export async function GET(request: NextRequest) {
     const weekAtt = weekAttRes.data || [];
     const todayAttendance = weekAtt.filter((a) => a.date === today);
 
-    // Distinct students present/late/absent today
     const presentTodayIds = new Set(
       todayAttendance.filter((a) => a.status === "present").map((a) => a.student_id)
     );
@@ -187,16 +270,42 @@ export async function GET(request: NextRequest) {
       };
     });
 
-    // Optional active sessions count (if migration 001 applied)
     let activeSessions = 0;
-    const { count: sessCount, error: sessError } = await db
+    let sessQuery = db
       .from("attendance_sessions")
       .select("id", { count: "exact", head: true })
       .eq("status", "active");
+    if (assignedClassIds) {
+      sessQuery = sessQuery.or(
+        `teacher_id.eq.${user.id},class_id.in.(${assignedClassIds.join(",")})`
+      );
+    }
+    const { count: sessCount, error: sessError } = await sessQuery;
     if (!sessError && typeof sessCount === "number") {
       activeSessions = sessCount;
     } else if (sessError && !isSchemaMissingError(sessError)) {
       console.warn("Sessions query warning:", sessError.message);
+    }
+
+    let adminCounts: {
+      totalTeachers: number;
+      totalDepartments: number;
+      totalClasses: number;
+    } | null = null;
+
+    if (profile.role === "admin") {
+      const [teachersRes, classesRes] = await Promise.all([
+        (serviceDb || db)
+          .from("profiles")
+          .select("id", { count: "exact", head: true })
+          .eq("role", "teacher"),
+        db.from("classes").select("id", { count: "exact", head: true }),
+      ]);
+      adminCounts = {
+        totalTeachers: teachersRes.count ?? 0,
+        totalDepartments: (deptsRes.data || []).length,
+        totalClasses: classesRes.count ?? 0,
+      };
     }
 
     const effectivePresent = present + late;
@@ -228,6 +337,7 @@ export async function GET(request: NextRequest) {
           face_registered: s.face_registered,
           created_at: s.created_at,
         })),
+        adminCounts,
         systemStatus: {
           databaseConnected: true,
           serviceRoleConfigured: isServiceRoleConfigured(),

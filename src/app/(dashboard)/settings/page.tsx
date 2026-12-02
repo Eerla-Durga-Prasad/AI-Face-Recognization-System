@@ -34,8 +34,10 @@ export default function SettingsPage() {
   const router = useRouter();
   const isAdmin = profile?.role === "admin";
 
+  const [mounted, setMounted] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [updatingRoleId, setUpdatingRoleId] = useState<string | null>(null);
 
   const [config, setConfig] = useState({
     systemName: "FaceTrack AI",
@@ -55,12 +57,26 @@ export default function SettingsPage() {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [updatingPassword, setUpdatingPassword] = useState(false);
 
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
   const loadSettings = useCallback(async () => {
     setLoading(true);
     try {
       const res = await apiFetch<any>("/api/settings");
       if (res.ok && res.data.data) {
-        setConfig(res.data.data);
+        const fetched = res.data.data;
+        setConfig((prev) => ({
+          ...prev,
+          ...fetched,
+          cameraPreferences: {
+            ...prev.cameraPreferences,
+            ...(fetched.cameraPreferences || {}),
+          },
+        }));
+      } else if (!res.ok) {
+        toast.error(res.data.error || "Failed to load system settings");
       }
       if (isAdmin) {
         const usersRes = await apiFetch<Profile[]>("/api/users");
@@ -68,6 +84,8 @@ export default function SettingsPage() {
           setUsers(usersRes.data.data);
         }
       }
+    } catch {
+      toast.error("Failed to load settings");
     } finally {
       setLoading(false);
     }
@@ -80,7 +98,7 @@ export default function SettingsPage() {
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isAdmin) {
-      toast.success("Theme and local camera preferences applied");
+      toast.success("Theme preference applied");
       return;
     }
 
@@ -95,6 +113,8 @@ export default function SettingsPage() {
         return;
       }
       toast.success("System settings saved to Supabase");
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to save settings");
     } finally {
       setSaving(false);
     }
@@ -120,24 +140,33 @@ export default function SettingsPage() {
       toast.success("Password updated successfully!");
       setNewPassword("");
       setConfirmPassword("");
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to update password.");
     } finally {
       setUpdatingPassword(false);
     }
   };
 
   const handleRoleChange = async (userId: string, nextRole: UserRole) => {
-    const res = await apiFetch("/api/users", {
-      method: "PATCH",
-      body: JSON.stringify({ userId, role: nextRole }),
-    });
-    if (!res.ok) {
-      toast.error(res.data.error || "Failed to update user role");
-      return;
+    setUpdatingRoleId(userId);
+    try {
+      const res = await apiFetch("/api/users", {
+        method: "PATCH",
+        body: JSON.stringify({ userId, role: nextRole }),
+      });
+      if (!res.ok) {
+        toast.error(res.data.error || "Failed to update user role");
+        return;
+      }
+      toast.success("User role updated");
+      setUsers((prev) =>
+        prev.map((u) => (u.id === userId ? { ...u, role: nextRole } : u))
+      );
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to update user role");
+    } finally {
+      setUpdatingRoleId(null);
     }
-    toast.success("User role updated");
-    setUsers((prev) =>
-      prev.map((u) => (u.id === userId ? { ...u, role: nextRole } : u))
-    );
   };
 
   if (loading) {
@@ -188,7 +217,7 @@ export default function SettingsPage() {
             />
             <Select
               label="Interface Theme"
-              value={theme || "dark"}
+              value={mounted ? theme || "dark" : "dark"}
               onChange={(e) => setTheme(e.target.value)}
             >
               <option value="dark">Dark Navy (Approved Default)</option>
@@ -269,7 +298,7 @@ export default function SettingsPage() {
           </div>
 
           <div className="grid sm:grid-cols-2 gap-3 pt-1">
-            <label className="flex items-center justify-between p-3.5 rounded-xl bg-[#0D1426] border border-slate-800 cursor-pointer">
+            <label className="flex items-center justify-between p-3.5 rounded-xl bg-navy-900 border border-slate-800 cursor-pointer">
               <div>
                 <p className="text-sm font-medium text-white">Allow Late Status</p>
                 <p className="text-xs text-[#94A3B8]">Permit late attendance entries</p>
@@ -285,7 +314,7 @@ export default function SettingsPage() {
               />
             </label>
 
-            <label className="flex items-center justify-between p-3.5 rounded-xl bg-[#0D1426] border border-slate-800 cursor-pointer">
+            <label className="flex items-center justify-between p-3.5 rounded-xl bg-navy-900 border border-slate-800 cursor-pointer">
               <div className="flex items-center gap-2">
                 <Bell className="h-4 w-4 text-amber-400" />
                 <div>
@@ -361,7 +390,7 @@ export default function SettingsPage() {
             {users.map((u) => (
               <div
                 key={u.id}
-                className="p-3 rounded-xl bg-[#0D1426] border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                className="p-3 rounded-xl bg-navy-900 border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
               >
                 <div className="min-w-0">
                   <p className="text-sm font-medium text-white truncate">
@@ -371,12 +400,12 @@ export default function SettingsPage() {
                 </div>
                 <select
                   value={u.role}
-                  disabled={u.id === profile?.id}
+                  disabled={u.id === profile?.id || updatingRoleId === u.id}
                   onChange={(e) =>
                     handleRoleChange(u.id, e.target.value as UserRole)
                   }
                   aria-label={`Role for ${u.full_name}`}
-                  className="h-9 px-3 rounded-xl bg-[#111B32] border border-slate-700 text-xs text-white capitalize"
+                  className="h-9 px-3 rounded-xl bg-navy-800 border border-slate-700 text-xs text-white capitalize"
                 >
                   <option value="student">Student</option>
                   <option value="teacher">Teacher</option>

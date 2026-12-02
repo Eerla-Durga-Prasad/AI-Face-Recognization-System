@@ -95,13 +95,13 @@ export default function RegisterPage() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-[#070B18] p-4 py-10 relative overflow-hidden">
+    <div className="min-h-screen flex items-center justify-center bg-navy-950 p-4 py-10 relative overflow-hidden">
       <div
-        className="pointer-events-none absolute top-1/4 right-1/4 w-80 h-80 bg-[#8B5CF6]/15 rounded-full blur-3xl"
+        className="pointer-events-none absolute top-1/4 right-1/4 w-80 h-80 bg-violet-500/15 rounded-full blur-3xl"
         aria-hidden="true"
       />
       <div
-        className="pointer-events-none absolute bottom-1/4 left-1/4 w-80 h-80 bg-[#06B6D4]/15 rounded-full blur-3xl"
+        className="pointer-events-none absolute bottom-1/4 left-1/4 w-80 h-80 bg-electric-500/15 rounded-full blur-3xl"
         aria-hidden="true"
       />
 
@@ -134,7 +134,7 @@ export default function RegisterPage() {
             <form onSubmit={handleSubmit} className="space-y-4" noValidate>
               {error && (
                 <div className="p-3.5 rounded-xl bg-red-500/10 border border-red-500/30 text-red-300 text-sm flex items-start gap-2.5">
-                  <AlertCircle className="h-4 w-4 text-red-400 flex-shrink-0 mt-0.5" />
+                  <AlertCircle className="h-4 w-4 text-red-400 shrink-0 mt-0.5" />
                   <span>{error}</span>
                 </div>
               )}
@@ -219,8 +219,8 @@ export default function RegisterPage() {
                 }
               />
 
-              <div className="p-3 rounded-xl bg-[#0D1426] border border-slate-800 flex items-start gap-2.5 text-xs text-[#94A3B8]">
-                <ShieldCheck className="h-4 w-4 text-cyan-400 flex-shrink-0 mt-0.5" />
+              <div className="p-3 rounded-xl bg-navy-900 border border-slate-800 flex items-start gap-2.5 text-xs text-[#94A3B8]">
+                <ShieldCheck className="h-4 w-4 text-cyan-400 shrink-0 mt-0.5" />
                 <span>
                   New accounts start with standard Student access. Faculty and Admin permissions are
                   assigned by an Administrator.

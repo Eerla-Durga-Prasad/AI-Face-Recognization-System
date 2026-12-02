@@ -95,21 +95,21 @@ export default function HelpPage() {
           <h2>Role-Based Access Matrix</h2>
         </div>
         <div className="grid sm:grid-cols-3 gap-4 text-xs">
-          <div className="p-4 rounded-xl bg-[#0D1426] border border-slate-800 space-y-2">
+          <div className="p-4 rounded-xl bg-navy-900 border border-slate-800 space-y-2">
             <Badge variant="violet">Admin</Badge>
             <p className="text-slate-300 leading-relaxed">
               Full access: manage students, enroll faces, mark/correct/delete attendance, manage
               departments, configure thresholds, and assign user roles.
             </p>
           </div>
-          <div className="p-4 rounded-xl bg-[#0D1426] border border-slate-800 space-y-2">
+          <div className="p-4 rounded-xl bg-navy-900 border border-slate-800 space-y-2">
             <Badge variant="info">Teacher</Badge>
             <p className="text-slate-300 leading-relaxed">
               Manage student rosters, run live face scanner, start attendance sessions, mark/correct
               attendance, view analytics, and export reports.
             </p>
           </div>
-          <div className="p-4 rounded-xl bg-[#0D1426] border border-slate-800 space-y-2">
+          <div className="p-4 rounded-xl bg-navy-900 border border-slate-800 space-y-2">
             <Badge variant="success">Student</Badge>
             <p className="text-slate-300 leading-relaxed">
               View personal dashboard, attendance percentage, session history, personal reports, and

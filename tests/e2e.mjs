@@ -155,6 +155,7 @@ async function run() {
       // Public pages & overflow checks across all 10 viewports
       const publicPages = [
         "/",
+        "/scanner",
         "/login",
         "/register",
         "/forgot-password",
@@ -187,7 +188,8 @@ async function run() {
 
       // Mobile menu interaction at 375px
       await page.setViewportSize({ width: 375, height: 812 });
-      await page.goto(`${BASE_URL}/`, { waitUntil: "networkidle" });
+      await page.goto(`${BASE_URL}/`, { waitUntil: "domcontentloaded" });
+      await page.getByRole("button", { name: "Open menu" }).waitFor({ state: "visible", timeout: 10000 });
       await page.getByRole("button", { name: "Open menu" }).click();
       await page.getByRole("link", { name: "Features" }).first().waitFor({ state: "visible" });
       await page.getByRole("button", { name: "Close menu" }).click();
@@ -199,6 +201,23 @@ async function run() {
       assert(!bodyText.includes("99.2%"), "Unverified 99.2% stat must not appear");
       assert(!bodyText.includes("+1 234 567 890"), "Placeholder phone must not appear");
       assert(!bodyText.includes("info@facetrack.ai"), "Placeholder email must not appear");
+
+      // Homepage Live Scanner Interface Preview -> clickable navigation to /scanner + real webcam & TinyFaceDetector
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await page.getByRole("link", { name: "Open Live Face Recognition Scanner" }).click();
+      await page.waitForURL(/\/scanner/, { timeout: 10000 });
+      await page.getByText("TinyFaceDetector Ready").waitFor({ state: "visible", timeout: 15000 });
+      await page.getByRole("button", { name: "Start Camera" }).click();
+      await page.getByRole("button", { name: "Start Scanner" }).waitFor({ state: "visible", timeout: 10000 });
+      await page.getByRole("button", { name: "Start Scanner" }).click();
+      await page.getByRole("button", { name: "Stop Scanner" }).waitFor({ state: "visible", timeout: 10000 });
+      await page
+        .getByText(/No Face Detected|Multiple Faces Detected|Low Quality|Face Detected|Matched:/i)
+        .first()
+        .waitFor({ state: "visible", timeout: 25000 });
+      await page.getByRole("button", { name: "Stop Scanner" }).click();
+      await page.getByRole("button", { name: "Turn Off Camera" }).click();
+      console.log("Verified Live Scanner Interface Preview click -> /scanner webcam & TinyFaceDetector genuine detection.");
 
       // Login form client validation
       await page.setViewportSize({ width: 1280, height: 800 });

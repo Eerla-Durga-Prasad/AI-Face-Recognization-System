@@ -49,6 +49,8 @@ function makeQueryMock(resultMap: Record<string, any>) {
           return chain;
         },
         neq: () => chain,
+        in: () => chain,
+        is: () => chain,
         ilike: () => chain,
         or: () => chain,
         gte: () => chain,
@@ -178,12 +180,20 @@ describe("API route authorization, validation, and duplicate prevention", () => 
             year: 1,
             semester: 1,
             section: "A",
+            face_registered: true,
+            biometric_consent: true,
+            enrollment_status: "active",
           },
           error: null,
         }),
       },
       subjects: { list: () => ({ data: [{ id: "sub-1", department_id: "dept-1" }], error: null }) },
-      classes: { list: () => ({ data: [{ id: "cls-1", department_id: "dept-1" }], error: null }) },
+      classes: {
+        list: () => ({
+          data: [{ id: "cls-1", department_id: "dept-1", teacher_id: "teacher-1" }],
+          error: null,
+        }),
+      },
       attendance: {
         maybeSingle: () => ({ data: { id: "att-existing" }, error: null }),
       },
@@ -306,5 +316,180 @@ describe("API route authorization, validation, and duplicate prevention", () => 
       })
     );
     expect(deactRes.status).toBe(200);
+  });
+
+  it("requires explicit biometric consent and allows student self-enrollment without exposing embeddings", async () => {
+    const desc = Array.from({ length: 128 }, (_, i) => Math.sin(i * 0.2) * 0.4);
+    const db = makeQueryMock({
+      students: {
+        maybeSingle: () => ({
+          data: {
+            id: "stu-self",
+            user_id: "student-1",
+            roll_number: "CS101",
+            registration_number: "REG101",
+            face_registered: true,
+            biometric_consent: true,
+            departments: { id: "d1", name: "CSE", code: "CSE" },
+            classes: { id: "c1", name: "CSE-A", section: "A", teacher_id: "teacher-1" },
+          },
+          error: null,
+        }),
+        update: () => ({ error: null }),
+      },
+      face_samples: {
+        delete: () => ({ error: null }),
+        insert: () => ({ error: null }),
+        list: () => ({ data: [], count: 1, error: null }),
+      },
+      notifications: { insert: () => ({ error: null }) },
+    });
+
+    mockRequireAuth.mockResolvedValue({
+      auth: {
+        user: { id: "student-1", email: "student@college.edu" },
+        profile: { id: "student-1", role: "student", full_name: "Student One" },
+        db,
+        serviceDb: null,
+      },
+    });
+
+    const { GET, POST } = await import("../src/app/api/register-face/route");
+
+    const noConsentRes = await POST(
+      new NextRequest("http://localhost/api/register-face", {
+        method: "POST",
+        body: JSON.stringify({ biometricConsent: false, descriptors: [desc] }),
+      })
+    );
+    expect(noConsentRes.status).toBe(400);
+
+    const okRes = await POST(
+      new NextRequest("http://localhost/api/register-face", {
+        method: "POST",
+        body: JSON.stringify({ biometricConsent: true, descriptors: [desc] }),
+      })
+    );
+    expect(okRes.status).toBe(200);
+
+    const statusRes = await GET(new NextRequest("http://localhost/api/register-face"));
+    const statusJson = await statusRes.json();
+    expect(statusRes.status).toBe(200);
+    expect(statusJson.linked).toBe(true);
+    expect(statusJson.student.registrationNumber).toBe("REG101");
+    expect(statusJson.student.face_embedding).toBeUndefined();
+  });
+
+  it("blocks students from /api/face-samples GET and allows self biometric deletion", async () => {
+    mockRequireAuth.mockImplementation(async (_req: any, allowed?: string[]) => {
+      if (allowed && !allowed.includes("student")) {
+        return {
+          errorResponse: new Response(JSON.stringify({ error: "Forbidden" }), {
+            status: 403,
+          }),
+        };
+      }
+      return {
+        auth: {
+          user: { id: "student-1", email: "student@college.edu" },
+          profile: { id: "student-1", role: "student", full_name: "Student One" },
+          db: makeQueryMock({
+            students: {
+              maybeSingle: () => ({ data: { id: "stu-self", user_id: "student-1" }, error: null }),
+              update: () => ({ error: null }),
+            },
+            face_samples: { delete: () => ({ error: null }) },
+            notifications: { insert: () => ({ error: null }) },
+          }),
+          serviceDb: null,
+        },
+      };
+    });
+
+    const { GET, DELETE } = await import("../src/app/api/face-samples/route");
+    const getRes = await GET(new NextRequest("http://localhost/api/face-samples"));
+    expect(getRes.status).toBe(403);
+
+    const delRes = await DELETE(new NextRequest("http://localhost/api/face-samples", { method: "DELETE" }));
+    expect(delRes.status).toBe(200);
+  });
+
+  it("rejects attendance on inactive/completed sessions and unassigned teacher classes", async () => {
+    const dbCompletedSess = makeQueryMock({
+      settings: { list: () => ({ data: [], error: null }) },
+      attendance_sessions: {
+        maybeSingle: () => ({
+          data: { id: "sess-done", status: "completed", class_id: "cls-1", teacher_id: "teacher-1" },
+          error: null,
+        }),
+      },
+    });
+    mockRequireAuth.mockResolvedValue({
+      auth: {
+        user: { id: "teacher-1" },
+        profile: { id: "teacher-1", role: "teacher", full_name: "Teacher" },
+        db: dbCompletedSess,
+        serviceDb: null,
+      },
+    });
+
+    const { POST } = await import("../src/app/api/mark-attendance/route");
+    const doneRes = await POST(
+      new NextRequest("http://localhost/api/mark-attendance", {
+        method: "POST",
+        body: JSON.stringify({
+          studentId: "stu-1",
+          sessionId: "sess-done",
+          status: "present",
+          recognitionMethod: "manual",
+        }),
+      })
+    );
+    expect(doneRes.status).toBe(409);
+
+    const dbOtherClass = makeQueryMock({
+      settings: { list: () => ({ data: [], error: null }) },
+      students: {
+        maybeSingle: () => ({
+          data: {
+            id: "stu-other",
+            user_id: null,
+            roll_number: "CS999",
+            department_id: "dept-1",
+            class_id: "cls-other",
+            year: 1,
+            semester: 1,
+            section: "B",
+            face_registered: true,
+            biometric_consent: true,
+            enrollment_status: "active",
+          },
+          error: null,
+        }),
+      },
+      subjects: { list: () => ({ data: [{ id: "sub-1", department_id: "dept-1" }], error: null }) },
+      classes: { list: () => ({ data: [{ id: "cls-mine" }], error: null }) },
+    });
+    mockRequireAuth.mockResolvedValue({
+      auth: {
+        user: { id: "teacher-1" },
+        profile: { id: "teacher-1", role: "teacher", full_name: "Teacher" },
+        db: dbOtherClass,
+        serviceDb: null,
+      },
+    });
+
+    const unassignedRes = await POST(
+      new NextRequest("http://localhost/api/mark-attendance", {
+        method: "POST",
+        body: JSON.stringify({
+          studentId: "stu-other",
+          classId: "cls-other",
+          status: "present",
+          recognitionMethod: "manual",
+        }),
+      })
+    );
+    expect(unassignedRes.status).toBe(403);
   });
 });

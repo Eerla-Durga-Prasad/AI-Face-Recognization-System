@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useState, useEffect, useCallback } from "react";
+import { Suspense, useState, useEffect, useCallback, useRef } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
@@ -34,26 +34,32 @@ import type { AttendanceStatus, Department, Student, Subject } from "@/types";
 
 type DatePreset = "today" | "yesterday" | "week" | "month" | "custom";
 
+function toLocalISODate(d: Date): string {
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
 function getRangeForPreset(preset: DatePreset): { start: string; end: string } {
   const now = new Date();
-  const toISO = (d: Date) => d.toISOString().split("T")[0];
-  const today = toISO(now);
+  const today = toLocalISODate(now);
 
   if (preset === "today") return { start: today, end: today };
   if (preset === "yesterday") {
     const y = new Date(now);
     y.setDate(y.getDate() - 1);
-    const yStr = toISO(y);
+    const yStr = toLocalISODate(y);
     return { start: yStr, end: yStr };
   }
   if (preset === "week") {
     const w = new Date(now);
     w.setDate(w.getDate() - 6);
-    return { start: toISO(w), end: today };
+    return { start: toLocalISODate(w), end: today };
   }
   const m = new Date(now);
   m.setDate(1);
-  return { start: toISO(m), end: today };
+  return { start: toLocalISODate(m), end: today };
 }
 
 function AttendanceContent() {
@@ -70,6 +76,8 @@ function AttendanceContent() {
   const [departmentId, setDepartmentId] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [searchQuery, setSearchQuery] = useState(searchParams.get("q") || "");
+  const [debouncedSearch, setDebouncedSearch] = useState(searchParams.get("q") || "");
+  const requestIdRef = useRef(0);
 
   const [records, setRecords] = useState<any[]>([]);
   const [summary, setSummary] = useState({
@@ -90,6 +98,13 @@ function AttendanceContent() {
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
 
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(searchQuery);
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery]);
+
   const applyPreset = (next: DatePreset) => {
     setPreset(next);
     if (next !== "custom") {
@@ -100,6 +115,13 @@ function AttendanceContent() {
   };
 
   const loadAttendance = useCallback(async () => {
+    if (startDate && endDate && startDate > endDate) {
+      toast.error("Start date cannot be after end date.");
+      setLoading(false);
+      return;
+    }
+
+    const reqId = ++requestIdRef.current;
     setLoading(true);
     try {
       const params = new URLSearchParams();
@@ -107,9 +129,11 @@ function AttendanceContent() {
       if (endDate) params.set("endDate", endDate);
       if (departmentId) params.set("departmentId", departmentId);
       if (statusFilter !== "all") params.set("status", statusFilter);
-      if (searchQuery.trim()) params.set("search", searchQuery.trim());
+      if (debouncedSearch.trim()) params.set("search", debouncedSearch.trim());
 
       const res = await apiFetch<any>(`/api/mark-attendance?${params.toString()}`);
+      if (reqId !== requestIdRef.current) return;
+
       if (res.ok) {
         setRecords(res.data.data || []);
         if ((res.data as any).summary) {
@@ -118,10 +142,16 @@ function AttendanceContent() {
       } else {
         toast.error(res.data.error || "Failed to load attendance records");
       }
+    } catch (err: any) {
+      if (reqId === requestIdRef.current) {
+        toast.error(err?.message || "Failed to load attendance records");
+      }
     } finally {
-      setLoading(false);
+      if (reqId === requestIdRef.current) {
+        setLoading(false);
+      }
     }
-  }, [startDate, endDate, departmentId, statusFilter, searchQuery]);
+  }, [startDate, endDate, departmentId, statusFilter, debouncedSearch]);
 
   useEffect(() => {
     loadAttendance();
@@ -196,6 +226,8 @@ function AttendanceContent() {
       toast.success("Attendance record removed");
       setDeleteId(null);
       loadAttendance();
+    } catch (err: any) {
+      toast.error(err?.message || "Delete failed");
     } finally {
       setDeleting(false);
     }
@@ -290,7 +322,7 @@ function AttendanceContent() {
               className={`px-3 py-1.5 rounded-xl text-xs font-medium transition-colors cursor-pointer ${
                 preset === key
                   ? "bg-blue-600/25 text-cyan-300 border border-cyan-500/40"
-                  : "bg-[#0D1426] text-[#94A3B8] border border-slate-800 hover:text-white"
+                  : "bg-navy-900 text-[#94A3B8] border border-slate-800 hover:text-white"
               }`}
             >
               {label}
@@ -367,8 +399,8 @@ function AttendanceContent() {
           />
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[820px]">
-              <thead className="bg-[#0D1426] border-b border-slate-800">
+            <table className="w-full min-w-205">
+              <thead className="bg-navy-900 border-b border-slate-800">
                 <tr>
                   <th className="px-5 py-3.5 text-left text-xs font-semibold text-[#94A3B8] uppercase">
                     Student Name
@@ -406,7 +438,7 @@ function AttendanceContent() {
                   return (
                     <tr
                       key={rec.id}
-                      className="hover:bg-white/[0.02] transition-colors"
+                      className="hover:bg-white/2 transition-colors"
                     >
                       <td className="px-5 py-3.5 font-medium text-white">
                         {rec.students?.display_name || "Unknown"}
@@ -551,6 +583,8 @@ function CorrectionModal({
       }
       toast.success("Attendance corrected successfully");
       onSaved();
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to update attendance");
     } finally {
       setSaving(false);
     }
@@ -582,7 +616,7 @@ function CorrectionModal({
           onChange={(e) => setNotes(e.target.value)}
         />
         <div className="flex justify-end gap-2 pt-2">
-          <Button variant="outline" onClick={onClose} disabled={saving}>
+          <Button type="button" variant="outline" onClick={onClose} disabled={saving}>
             Cancel
           </Button>
           <Button type="submit" loading={saving}>
@@ -607,7 +641,7 @@ function ManualAttendanceModal({
 }) {
   const [studentId, setStudentId] = useState(students[0]?.id || "");
   const [subjectId, setSubjectId] = useState(subjects[0]?.id || "");
-  const [date, setDate] = useState(new Date().toISOString().split("T")[0]);
+  const [date, setDate] = useState(toLocalISODate(new Date()));
   const [status, setStatus] = useState<AttendanceStatus>("present");
   const [notes, setNotes] = useState("");
   const [saving, setSaving] = useState(false);
@@ -637,6 +671,8 @@ function ManualAttendanceModal({
       }
       toast.success("Manual attendance recorded");
       onSaved();
+    } catch (err: any) {
+      toast.error(err?.message || "Could not record attendance");
     } finally {
       setSaving(false);
     }
@@ -696,7 +732,7 @@ function ManualAttendanceModal({
           onChange={(e) => setNotes(e.target.value)}
         />
         <div className="flex justify-end gap-2 pt-2">
-          <Button variant="outline" onClick={onClose} disabled={saving}>
+          <Button type="button" variant="outline" onClick={onClose} disabled={saving}>
             Cancel
           </Button>
           <Button type="submit" loading={saving}>

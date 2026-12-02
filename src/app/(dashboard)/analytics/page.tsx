@@ -40,14 +40,21 @@ import type { Department } from "@/types";
 
 const STATUS_COLORS = ["#10B981", "#F59E0B", "#EF4444", "#06B6D4"];
 
+function toLocalISODate(d: Date): string {
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
 export default function AnalyticsPage() {
   const { profile } = useAuth();
   const isStaff = profile?.role !== "student";
 
-  const today = new Date().toISOString().split("T")[0];
-  const defaultStart = new Date(Date.now() - 29 * 86400000)
-    .toISOString()
-    .split("T")[0];
+  const today = toLocalISODate(new Date());
+  const startDt = new Date();
+  startDt.setDate(startDt.getDate() - 29);
+  const defaultStart = toLocalISODate(startDt);
 
   const [startDate, setStartDate] = useState(defaultStart);
   const [endDate, setEndDate] = useState(today);
@@ -58,6 +65,14 @@ export default function AnalyticsPage() {
   const [error, setError] = useState<string | null>(null);
 
   const loadAnalytics = useCallback(async () => {
+    if (startDate && endDate && startDate > endDate) {
+      const msg = "Start date cannot be later than end date.";
+      setError(msg);
+      toast.error(msg);
+      setLoading(false);
+      return;
+    }
+
     setLoading(true);
     setError(null);
     try {
@@ -70,6 +85,10 @@ export default function AnalyticsPage() {
         return;
       }
       setAnalytics(res.data.data);
+    } catch (err: any) {
+      const msg = err?.message || "Failed to load analytics";
+      setError(msg);
+      toast.error(msg);
     } finally {
       setLoading(false);
     }
@@ -394,7 +413,7 @@ export default function AnalyticsPage() {
                 {analytics.studentBreakdown.map((st: any) => (
                   <div
                     key={st.id}
-                    className="p-3.5 rounded-xl bg-[#0D1426] border border-slate-800 flex items-center justify-between gap-3"
+                    className="p-3.5 rounded-xl bg-navy-900 border border-slate-800 flex items-center justify-between gap-3"
                   >
                     <div className="min-w-0">
                       <p className="text-sm font-medium text-white truncate">

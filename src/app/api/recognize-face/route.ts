@@ -7,7 +7,12 @@ import {
   euclideanDistance,
   isValidDescriptor,
 } from "@/lib/biometrics";
-import { loadSystemConfig, normalizeStudentRecord } from "@/lib/db-helpers";
+import {
+  getTeacherAssignedClassIds,
+  isSchemaMissingError,
+  loadSystemConfig,
+  normalizeStudentRecord,
+} from "@/lib/db-helpers";
 
 export const dynamic = "force-dynamic";
 
@@ -15,7 +20,7 @@ export async function POST(request: NextRequest) {
   try {
     const authResult = await requireAuth(request, ["admin", "teacher"]);
     if ("errorResponse" in authResult) return authResult.errorResponse;
-    const { db, user } = authResult.auth;
+    const { db, profile, user } = authResult.auth;
 
     const rate = checkRateLimit(`recognize:${user.id}`, 120, 60_000);
     if (!rate.allowed) {
@@ -29,7 +34,8 @@ export async function POST(request: NextRequest) {
     const descriptor = body.descriptor;
     const sessionId = body.sessionId ? String(body.sessionId) : null;
     const subjectId = body.subjectId ? String(body.subjectId) : null;
-    const date = body.date || new Date().toISOString().split("T")[0];
+    const classId = body.classId ? String(body.classId) : null;
+    const date = new Date().toISOString().split("T")[0];
 
     if (!isValidDescriptor(descriptor)) {
       return NextResponse.json(
@@ -38,23 +44,74 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    let assignedClassIds: string[] | null = null;
+    if (profile.role === "teacher") {
+      assignedClassIds = await getTeacherAssignedClassIds(db, user.id);
+      if (classId && !assignedClassIds.includes(classId)) {
+        return NextResponse.json(
+          { error: "Forbidden: selected class is not assigned to you" },
+          { status: 403 }
+        );
+      }
+      if (!classId && assignedClassIds.length === 0) {
+        return NextResponse.json({
+          success: true,
+          matched: false,
+          student: null,
+          distance: null,
+          confidence: 0,
+          reason: "No classes assigned to your teacher account",
+        });
+      }
+    }
+
     const config = await loadSystemConfig(db);
     const maxDistance =
       typeof body.maxDistance === "number" && body.maxDistance > 0.2 && body.maxDistance < 0.9
         ? body.maxDistance
         : config.recognitionDistanceThreshold;
 
-    const { data: students, error } = await db
+    const extendedCols = `
+      id, user_id, roll_number, full_name, registration_number, department_id, class_id, year, semester, section,
+      face_registered, face_embedding, biometric_consent, enrollment_status,
+      profiles!students_user_id_fkey(full_name, email),
+      departments(id, name, code)
+    `;
+    const baseCols = `
+      id, user_id, roll_number, department_id, class_id, year, semester, section,
+      face_registered, face_embedding,
+      profiles!students_user_id_fkey(full_name, email),
+      departments(id, name, code)
+    `;
+
+    let query = db
       .from("students")
-      .select(
-        `
-        id, user_id, roll_number, department_id, class_id, year, semester, section,
-        face_registered, face_embedding,
-        profiles!students_user_id_fkey(full_name, email),
-        departments(id, name, code)
-      `
-      )
-      .eq("face_registered", true);
+      .select(extendedCols)
+      .eq("face_registered", true)
+      .eq("biometric_consent", true);
+
+    if (classId) {
+      query = query.eq("class_id", classId);
+    } else if (assignedClassIds) {
+      query = query.in("class_id", assignedClassIds);
+    }
+
+    let { data: students, error } = await query;
+
+    if (error && isSchemaMissingError(error)) {
+      let fbQuery = db
+        .from("students")
+        .select(baseCols)
+        .eq("face_registered", true);
+      if (classId) {
+        fbQuery = fbQuery.eq("class_id", classId);
+      } else if (assignedClassIds) {
+        fbQuery = fbQuery.in("class_id", assignedClassIds);
+      }
+      const fbRes = await fbQuery;
+      students = fbRes.data as any;
+      error = fbRes.error;
+    }
 
     if (error) throw error;
 
@@ -62,6 +119,7 @@ export async function POST(request: NextRequest) {
     let bestDistance = Infinity;
 
     for (const s of students || []) {
+      if (s.enrollment_status === "inactive") continue;
       const enrolled = decodeDescriptorFromBytea(s.face_embedding);
       if (!enrolled) continue;
       const dist = euclideanDistance(descriptor, enrolled);
@@ -83,14 +141,13 @@ export async function POST(request: NextRequest) {
         threshold: maxDistance,
         reason: bestStudent
           ? "Face did not meet recognition confidence threshold"
-          : "No enrolled face descriptors found in database",
+          : "No consented enrolled face descriptors found in class",
       });
     }
 
     const normalized = normalizeStudentRecord(bestStudent);
     const confidence = distanceToConfidence(bestDistance);
 
-    // Check if already marked in this session/date
     let alreadyMarked = false;
     if (sessionId) {
       const { data: existing } = await db
@@ -130,6 +187,7 @@ export async function POST(request: NextRequest) {
         id: bestStudent.id,
         displayName: normalized.display_name,
         rollNumber: bestStudent.roll_number,
+        registrationNumber: bestStudent.registration_number || null,
         departmentId: bestStudent.department_id,
         departmentName: normalized.departments?.name || "Unassigned",
         classId: bestStudent.class_id,

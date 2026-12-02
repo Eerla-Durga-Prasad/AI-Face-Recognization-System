@@ -15,6 +15,9 @@ import {
   Plus,
   Users,
   Settings2,
+  ClipboardCheck,
+  Clock,
+  XCircle,
 } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api-client";
@@ -30,8 +33,10 @@ import {
 } from "@/components/ui";
 import type {
   AttendanceSession,
+  AttendanceStatus,
   ClassGroup,
   Department,
+  Student,
   Subject,
 } from "@/types";
 
@@ -39,12 +44,23 @@ interface EnrolledTemplate {
   studentId: string;
   displayName: string;
   rollNumber: string;
+  registrationNumber: string | null;
   departmentId: string | null;
   departmentName: string;
   classId: string | null;
   year: number;
   section: string;
   descriptor: number[];
+}
+
+interface PendingMatchCandidate {
+  studentId: string;
+  displayName: string;
+  rollNumber: string;
+  registrationNumber: string | null;
+  departmentName: string;
+  confidence: number;
+  distance: number;
 }
 
 interface ScanFeedEntry {
@@ -63,7 +79,9 @@ export default function LiveFaceScannerPage() {
   const overlayCanvasRef = useRef<HTMLCanvasElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const scanLoopRef = useRef<number | null>(null);
+  const scanActiveRef = useRef<boolean>(false);
   const processingRef = useRef<boolean>(false);
+  const isMountedRef = useRef<boolean>(true);
   const cooldownMapRef = useRef<Map<string, number>>(new Map());
 
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
@@ -75,6 +93,7 @@ export default function LiveFaceScannerPage() {
   const [scanning, setScanning] = useState(false);
 
   const [templates, setTemplates] = useState<EnrolledTemplate[]>([]);
+  const [studentsList, setStudentsList] = useState<Student[]>([]);
   const [loadingTemplates, setLoadingTemplates] = useState(true);
   const [departments, setDepartments] = useState<Department[]>([]);
   const [subjects, setSubjects] = useState<Subject[]>([]);
@@ -85,6 +104,9 @@ export default function LiveFaceScannerPage() {
   const [selectedSubjectId, setSelectedSubjectId] = useState("");
   const [selectedClassId, setSelectedClassId] = useState("");
   const [distanceThreshold, setDistanceThreshold] = useState(0.52);
+  const [autoMarkConfirmed, setAutoMarkConfirmed] = useState(false);
+  const [pendingMatch, setPendingMatch] = useState<PendingMatchCandidate | null>(null);
+  const [markingAttendance, setMarkingAttendance] = useState(false);
 
   const [recognitionState, setRecognitionState] = useState<{
     badge: "idle" | "detecting" | "matched" | "unknown" | "warning";
@@ -92,6 +114,7 @@ export default function LiveFaceScannerPage() {
     lastMatch?: {
       displayName: string;
       rollNumber: string;
+      registrationNumber?: string | null;
       departmentName: string;
       confidence: number;
     };
@@ -102,6 +125,7 @@ export default function LiveFaceScannerPage() {
 
   const [scanLog, setScanLog] = useState<ScanFeedEntry[]>([]);
   const [createSessionOpen, setCreateSessionOpen] = useState(false);
+  const [manualFallbackOpen, setManualFallbackOpen] = useState(false);
 
   const {
     isModelLoaded,
@@ -115,53 +139,78 @@ export default function LiveFaceScannerPage() {
   const loadScannerContext = useCallback(async () => {
     setLoadingTemplates(true);
     try {
-      const [tplRes, deptRes, subRes, clsRes, sessRes, cfgRes] = await Promise.all([
-        apiFetch<EnrolledTemplate[]>("/api/face-samples"),
+      const [deptRes, subRes, clsRes, sessRes, cfgRes, stRes] = await Promise.all([
         apiFetch<Department[]>("/api/departments"),
         apiFetch<Subject[]>("/api/subjects"),
         apiFetch<ClassGroup[]>("/api/classes"),
         apiFetch<AttendanceSession[]>("/api/sessions"),
         apiFetch<any>("/api/settings"),
+        apiFetch<Student[]>("/api/students"),
       ]);
 
-      if (tplRes.ok && Array.isArray(tplRes.data.data)) {
-        setTemplates(tplRes.data.data);
-      }
       if (deptRes.ok && Array.isArray(deptRes.data.data)) {
         setDepartments(deptRes.data.data);
       }
       if (subRes.ok && Array.isArray(subRes.data.data)) {
         setSubjects(subRes.data.data);
-        if (subRes.data.data.length > 0 && !selectedSubjectId) {
-          setSelectedSubjectId(subRes.data.data[0].id);
+        if (subRes.data.data.length > 0) {
+          setSelectedSubjectId((prev) => prev || subRes.data.data[0].id);
         }
       }
       if (clsRes.ok && Array.isArray(clsRes.data.data)) {
         setClasses(clsRes.data.data);
-        if (clsRes.data.data.length > 0 && !selectedClassId) {
-          setSelectedClassId(clsRes.data.data[0].id);
+        if (clsRes.data.data.length > 0) {
+          setSelectedClassId((prev) => prev || clsRes.data.data[0].id);
         }
       }
       if (sessRes.ok && Array.isArray(sessRes.data.data)) {
         setSessions(sessRes.data.data);
         const active = sessRes.data.data.find((s) => s.status === "active");
-        if (active && !selectedSessionId) {
-          setSelectedSessionId(active.id);
+        if (active) {
+          setSelectedSessionId((prev) => prev || active.id);
         }
       }
       if (cfgRes.ok && cfgRes.data.data?.recognitionDistanceThreshold) {
         setDistanceThreshold(cfgRes.data.data.recognitionDistanceThreshold);
       }
+      if (stRes.ok && Array.isArray(stRes.data.data)) {
+        setStudentsList(stRes.data.data);
+      }
+    } catch {
+      toast.error("Failed to load scanner roster and session configuration.");
     } finally {
       setLoadingTemplates(false);
     }
-  }, [selectedClassId, selectedSessionId, selectedSubjectId]);
+  }, []);
+
+  const loadClassTemplates = useCallback(async (classIdFilter: string) => {
+    setLoadingTemplates(true);
+    try {
+      const qs = classIdFilter ? `?classId=${encodeURIComponent(classIdFilter)}` : "";
+      const tplRes = await apiFetch<EnrolledTemplate[]>(`/api/face-samples${qs}`);
+      if (tplRes.ok && Array.isArray(tplRes.data.data)) {
+        setTemplates(tplRes.data.data);
+      } else if (!tplRes.ok) {
+        toast.error(tplRes.data.error || "Unable to load enrolled face templates.");
+        setTemplates([]);
+      }
+    } catch {
+      toast.error("Failed to load enrolled class face templates.");
+    } finally {
+      setLoadingTemplates(false);
+    }
+  }, []);
 
   useEffect(() => {
     loadScannerContext();
   }, [loadScannerContext]);
 
+  useEffect(() => {
+    loadClassTemplates(selectedClassId);
+  }, [selectedClassId, loadClassTemplates]);
+
   const stopCamera = useCallback(() => {
+    scanActiveRef.current = false;
     setScanning(false);
     if (scanLoopRef.current) {
       window.clearInterval(scanLoopRef.current);
@@ -183,7 +232,9 @@ export default function LiveFaceScannerPage() {
   }, []);
 
   useEffect(() => {
+    isMountedRef.current = true;
     return () => {
+      isMountedRef.current = false;
       stopCamera();
     };
   }, [stopCamera]);
@@ -194,13 +245,13 @@ export default function LiveFaceScannerPage() {
       const all = await navigator.mediaDevices.enumerateDevices();
       const videoInputs = all.filter((d) => d.kind === "videoinput");
       setDevices(videoInputs);
-      if (videoInputs.length > 0 && !selectedDeviceId) {
-        setSelectedDeviceId(videoInputs[0].deviceId);
+      if (videoInputs.length > 0) {
+        setSelectedDeviceId((prev) => prev || videoInputs[0].deviceId);
       }
     } catch {
       // ignore enumeration errors
     }
-  }, [selectedDeviceId]);
+  }, []);
 
   const startCamera = async (overrideDeviceId?: string) => {
     if (!navigator.mediaDevices?.getUserMedia) {
@@ -221,6 +272,11 @@ export default function LiveFaceScannerPage() {
           : { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } },
         audio: false,
       });
+
+      if (!isMountedRef.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
 
       streamRef.current = stream;
       if (videoRef.current) {
@@ -294,12 +350,116 @@ export default function LiveFaceScannerPage() {
     }
   };
 
+  const recordConfirmedAttendance = useCallback(
+    async (
+      matched: PendingMatchCandidate,
+      markStatus: AttendanceStatus = "present"
+    ) => {
+      setMarkingAttendance(true);
+      try {
+        const markRes = await apiFetch<{ duplicate?: boolean; message?: string }>(
+          "/api/mark-attendance",
+          {
+            method: "POST",
+            body: JSON.stringify({
+              studentId: matched.studentId,
+              sessionId: selectedSessionId || null,
+              subjectId: selectedSubjectId || null,
+              classId: selectedClassId || null,
+              status: markStatus,
+              recognitionMethod: "face_recognition",
+              confidence: matched.confidence,
+              deviceInfo: "Live Face Scanner",
+              browserInfo: navigator.userAgent.slice(0, 60),
+            }),
+          }
+        );
+
+        const timeStr = new Date().toLocaleTimeString();
+
+        if (markRes.ok) {
+          cooldownMapRef.current.set(matched.studentId, Date.now());
+          toast.success(
+            `Marked ${markStatus}: ${matched.displayName} (${matched.confidence}%)`
+          );
+          setPendingMatch(null);
+          setRecognitionState({
+            badge: "matched",
+            message: `Attendance (${markStatus}) saved for ${matched.displayName}`,
+            lastMatch: {
+              displayName: matched.displayName,
+              rollNumber: matched.rollNumber,
+              registrationNumber: matched.registrationNumber,
+              departmentName: matched.departmentName || "Assigned",
+              confidence: matched.confidence,
+            },
+          });
+          setScanLog((prev) => [
+            {
+              id: `${matched.studentId}-${Date.now()}`,
+              studentId: matched.studentId,
+              displayName: matched.displayName,
+              rollNumber: matched.rollNumber,
+              confidence: matched.confidence,
+              status: "marked",
+              timestamp: timeStr,
+              note: `Marked ${markStatus}`,
+            },
+            ...prev.slice(0, 19),
+          ]);
+        } else if (markRes.status === 409 || markRes.data.duplicate) {
+          cooldownMapRef.current.set(matched.studentId, Date.now());
+          setPendingMatch(null);
+          toast.info(`${matched.displayName} is already marked for this session.`);
+          setRecognitionState({
+            badge: "matched",
+            message: `${matched.displayName} already marked for this session.`,
+            lastMatch: {
+              displayName: matched.displayName,
+              rollNumber: matched.rollNumber,
+              registrationNumber: matched.registrationNumber,
+              departmentName: matched.departmentName || "Assigned",
+              confidence: matched.confidence,
+            },
+          });
+          setScanLog((prev) => {
+            const alreadyLogged = prev.some(
+              (e) => e.studentId === matched.studentId && e.status === "duplicate"
+            );
+            if (alreadyLogged) return prev;
+            return [
+              {
+                id: `${matched.studentId}-${Date.now()}`,
+                studentId: matched.studentId,
+                displayName: matched.displayName,
+                rollNumber: matched.rollNumber,
+                confidence: matched.confidence,
+                status: "duplicate",
+                timestamp: timeStr,
+                note: "Already marked in session",
+              },
+              ...prev.slice(0, 19),
+            ];
+          });
+        } else {
+          toast.error(markRes.data.error || "Failed to save attendance");
+        }
+      } catch (err: any) {
+        toast.error(err?.message || "Failed to save attendance");
+      } finally {
+        setMarkingAttendance(false);
+      }
+    },
+    [selectedSessionId, selectedSubjectId, selectedClassId]
+  );
+
   const runSingleRecognitionCycle = useCallback(async () => {
-    if (processingRef.current || !videoRef.current || !isModelLoaded) return;
+    if (processingRef.current || !scanActiveRef.current || !videoRef.current || !isModelLoaded) return;
     processingRef.current = true;
 
     try {
       const analysis = await analyzeFace(videoRef.current);
+      if (!scanActiveRef.current) return;
 
       if (analysis.status === "not_ready") {
         return;
@@ -329,7 +489,8 @@ export default function LiveFaceScannerPage() {
         drawBoundingBox(analysis.box, "#F59E0B", "No Enrolled Faces");
         setRecognitionState({
           badge: "warning",
-          message: "No enrolled face descriptors found. Register student face samples first.",
+          message:
+            "No consented enrolled faces found for this class. Enroll faces or use Manual Fallback.",
         });
         return;
       }
@@ -341,117 +502,54 @@ export default function LiveFaceScannerPage() {
       );
 
       if (!localMatch.matched || !localMatch.match) {
-        drawBoundingBox(analysis.box, "#EF4444", "Unknown Face");
+        drawBoundingBox(analysis.box, "#EF4444", "Unknown / Uncertain");
         setRecognitionState({
           badge: "unknown",
-          message: `Unknown face rejected (best distance ${localMatch.bestDistance ?? "N/A"}, threshold ${distanceThreshold}).`,
+          message: `No confident match (best distance ${localMatch.bestDistance ?? "N/A"}, threshold ${distanceThreshold}). Use manual fallback if needed.`,
         });
         return;
       }
 
       const matched = localMatch.match;
+      const tpl = templates.find((t) => t.studentId === matched.studentId);
+      const candidate: PendingMatchCandidate = {
+        studentId: matched.studentId,
+        displayName: matched.displayName,
+        rollNumber: matched.rollNumber,
+        registrationNumber: tpl?.registrationNumber || null,
+        departmentName: matched.departmentName || "Assigned",
+        confidence: matched.confidence,
+        distance: matched.distance,
+      };
+
       drawBoundingBox(
         analysis.box,
         "#10B981",
         `${matched.displayName} (${matched.confidence}%)`
       );
 
-      // Prevent rapid duplicate API spam for same matched student within 10s
       const lastAttempt = cooldownMapRef.current.get(matched.studentId) || 0;
       if (Date.now() - lastAttempt < 10_000) {
         setRecognitionState({
           badge: "matched",
           message: `Verified ${matched.displayName} (${matched.rollNumber})`,
-          lastMatch: {
-            displayName: matched.displayName,
-            rollNumber: matched.rollNumber,
-            departmentName: matched.departmentName || "Assigned",
-            confidence: matched.confidence,
-          },
+          lastMatch: candidate,
         });
         return;
       }
-      cooldownMapRef.current.set(matched.studentId, Date.now());
 
-      // Server-side verification & attendance insertion
-      const markRes = await apiFetch<{ duplicate?: boolean; message?: string }>(
-        "/api/mark-attendance",
-        {
-          method: "POST",
-          body: JSON.stringify({
-            studentId: matched.studentId,
-            sessionId: selectedSessionId || null,
-            subjectId: selectedSubjectId || null,
-            classId: selectedClassId || null,
-            status: "present",
-            recognitionMethod: "face_recognition",
-            confidence: matched.confidence,
-            deviceInfo: "Live Face Scanner",
-            browserInfo: navigator.userAgent.slice(0, 60),
-          }),
-        }
-      );
-
-      const timeStr = new Date().toLocaleTimeString();
-
-      if (markRes.ok) {
-        toast.success(`Marked Present: ${matched.displayName} (${matched.confidence}%)`);
+      if (!autoMarkConfirmed) {
+        setPendingMatch(candidate);
         setRecognitionState({
           badge: "matched",
-          message: `Attendance marked for ${matched.displayName}`,
-          lastMatch: {
-            displayName: matched.displayName,
-            rollNumber: matched.rollNumber,
-            departmentName: matched.departmentName || "Assigned",
-            confidence: matched.confidence,
-          },
+          message: `Match found: ${matched.displayName} — confirm below to record attendance.`,
+          lastMatch: candidate,
         });
-        setScanLog((prev) => [
-          {
-            id: `${matched.studentId}-${Date.now()}`,
-            studentId: matched.studentId,
-            displayName: matched.displayName,
-            rollNumber: matched.rollNumber,
-            confidence: matched.confidence,
-            status: "marked",
-            timestamp: timeStr,
-            note: "Attendance recorded",
-          },
-          ...prev.slice(0, 19),
-        ]);
-      } else if (markRes.status === 409 || markRes.data.duplicate) {
-        setRecognitionState({
-          badge: "matched",
-          message: `${matched.displayName} already marked for this session.`,
-          lastMatch: {
-            displayName: matched.displayName,
-            rollNumber: matched.rollNumber,
-            departmentName: matched.departmentName || "Assigned",
-            confidence: matched.confidence,
-          },
-        });
-        setScanLog((prev) => {
-          const alreadyLogged = prev.some(
-            (e) => e.studentId === matched.studentId && e.status === "duplicate"
-          );
-          if (alreadyLogged) return prev;
-          return [
-            {
-              id: `${matched.studentId}-${Date.now()}`,
-              studentId: matched.studentId,
-              displayName: matched.displayName,
-              rollNumber: matched.rollNumber,
-              confidence: matched.confidence,
-              status: "duplicate",
-              timestamp: timeStr,
-              note: "Already marked in session",
-            },
-            ...prev.slice(0, 19),
-          ];
-        });
-      } else {
-        toast.error(markRes.data.error || "Failed to save attendance");
+        return;
       }
+
+      cooldownMapRef.current.set(matched.studentId, Date.now());
+      await recordConfirmedAttendance(candidate, "present");
     } finally {
       processingRef.current = false;
     }
@@ -461,9 +559,8 @@ export default function LiveFaceScannerPage() {
     templates,
     matchDescriptorLocally,
     distanceThreshold,
-    selectedSessionId,
-    selectedSubjectId,
-    selectedClassId,
+    autoMarkConfirmed,
+    recordConfirmedAttendance,
   ]);
 
   const startScanner = () => {
@@ -475,6 +572,7 @@ export default function LiveFaceScannerPage() {
       toast.error("AI models are still loading.");
       return;
     }
+    scanActiveRef.current = true;
     setScanning(true);
     setRecognitionState({
       badge: "detecting",
@@ -485,6 +583,7 @@ export default function LiveFaceScannerPage() {
   };
 
   const stopScanner = () => {
+    scanActiveRef.current = false;
     setScanning(false);
     if (scanLoopRef.current) {
       window.clearInterval(scanLoopRef.current);
@@ -521,9 +620,24 @@ export default function LiveFaceScannerPage() {
               ? "Loading Enrolled Faces..."
               : `${templates.length} Enrolled Student(s)`}
           </Badge>
-          <Button variant="secondary" size="sm" onClick={loadScannerContext}>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => {
+              loadScannerContext();
+              loadClassTemplates(selectedClassId);
+            }}
+          >
             <RefreshCw className="h-4 w-4" />
             Sync Roster
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setManualFallbackOpen(true)}
+          >
+            <ClipboardCheck className="h-4 w-4" />
+            Manual Fallback
           </Button>
         </div>
       </div>
@@ -531,7 +645,7 @@ export default function LiveFaceScannerPage() {
       {modelError && (
         <Card className="p-4 border-red-500/30 bg-red-500/10 flex items-center justify-between gap-4">
           <div className="flex items-center gap-2.5 text-sm text-red-200">
-            <AlertTriangle className="h-5 w-5 text-red-400 flex-shrink-0" />
+            <AlertTriangle className="h-5 w-5 text-red-400 shrink-0" />
             <span>{modelError}</span>
           </div>
           <Button size="sm" variant="secondary" onClick={reloadModels}>
@@ -580,7 +694,7 @@ export default function LiveFaceScannerPage() {
                     }
                   }}
                   aria-label="Select camera device"
-                  className="h-9 px-3 rounded-xl bg-[#0D1426] border border-slate-700 text-xs text-white"
+                  className="h-9 px-3 rounded-xl bg-navy-900 border border-slate-700 text-xs text-white"
                 >
                   {devices.map((d, i) => (
                     <option key={d.deviceId} value={d.deviceId}>
@@ -592,7 +706,7 @@ export default function LiveFaceScannerPage() {
             </div>
 
             {/* Viewport */}
-            <div className="relative aspect-video rounded-2xl bg-[#070B18] border border-slate-800 overflow-hidden">
+            <div className="relative aspect-video rounded-2xl bg-navy-950 border border-slate-800 overflow-hidden">
               <video
                 ref={videoRef}
                 autoPlay
@@ -609,7 +723,7 @@ export default function LiveFaceScannerPage() {
 
               {cameraStatus !== "active" && (
                 <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center">
-                  <div className="w-16 h-16 rounded-2xl bg-[#111B32] border border-slate-700 flex items-center justify-center mb-3">
+                  <div className="w-16 h-16 rounded-2xl bg-navy-800 border border-slate-700 flex items-center justify-center mb-3">
                     {cameraError ? (
                       <AlertTriangle className="h-8 w-8 text-amber-400" />
                     ) : (
@@ -637,7 +751,7 @@ export default function LiveFaceScannerPage() {
                   ? "bg-red-500/10 border-red-500/30 text-red-200"
                   : recognitionState.badge === "warning"
                   ? "bg-amber-500/10 border-amber-500/30 text-amber-200"
-                  : "bg-[#0D1426] border-slate-800 text-slate-300"
+                  : "bg-navy-900 border-slate-800 text-slate-300"
               }`}
             >
               <span>{recognitionState.message}</span>
@@ -647,6 +761,60 @@ export default function LiveFaceScannerPage() {
                 </Badge>
               )}
             </div>
+
+            {/* Pending Match Confirmation Card */}
+            {pendingMatch && (
+              <div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/35 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-semibold uppercase tracking-wide text-emerald-300">
+                      Student Match Ready for Confirmation
+                    </p>
+                    <p className="text-base font-bold text-white mt-0.5">
+                      {pendingMatch.displayName}
+                    </p>
+                    <p className="text-xs text-slate-300 font-mono">
+                      Roll: {pendingMatch.rollNumber}
+                      {pendingMatch.registrationNumber
+                        ? ` • Reg: ${pendingMatch.registrationNumber}`
+                        : ""}{" "}
+                      • {pendingMatch.departmentName}
+                    </p>
+                  </div>
+                  <Badge variant="success">
+                    {pendingMatch.confidence}% Confidence
+                  </Badge>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    size="sm"
+                    loading={markingAttendance}
+                    onClick={() => recordConfirmedAttendance(pendingMatch, "present")}
+                  >
+                    <CheckCircle2 className="h-4 w-4" />
+                    Confirm & Mark Present
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={markingAttendance}
+                    onClick={() => recordConfirmedAttendance(pendingMatch, "late")}
+                  >
+                    <Clock className="h-4 w-4" />
+                    Mark Late
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={markingAttendance}
+                    onClick={() => setPendingMatch(null)}
+                  >
+                    <XCircle className="h-4 w-4" />
+                    Dismiss
+                  </Button>
+                </div>
+              </div>
+            )}
 
             {/* Controls */}
             <div className="flex flex-wrap gap-3">
@@ -688,8 +856,8 @@ export default function LiveFaceScannerPage() {
               )}
             </div>
 
-            <div className="p-3 rounded-xl bg-[#0D1426] border border-slate-800/80 flex items-start gap-2.5 text-xs text-[#94A3B8]">
-              <ShieldAlert className="h-4 w-4 text-cyan-400 flex-shrink-0 mt-0.5" />
+            <div className="p-3 rounded-xl bg-navy-900 border border-slate-800/80 flex items-start gap-2.5 text-xs text-[#94A3B8]">
+              <ShieldAlert className="h-4 w-4 text-cyan-400 shrink-0 mt-0.5" />
               <span>
                 Note: Recognition compares 128-d facial vectors against enrolled templates.
                 Dedicated hardware anti-spoofing is not assumed; faculty can review or adjust
@@ -722,19 +890,59 @@ export default function LiveFaceScannerPage() {
             </div>
 
             {sessions.length > 0 && (
-              <Select
-                label="Active Session"
-                value={selectedSessionId}
-                onChange={(e) => setSelectedSessionId(e.target.value)}
-              >
-                <option value="">Date + Subject Mode</option>
-                {sessions.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.title} ({s.session_date})
-                  </option>
-                ))}
-              </Select>
+              <div className="space-y-2">
+                <Select
+                  label="Active Session"
+                  value={selectedSessionId}
+                  onChange={(e) => setSelectedSessionId(e.target.value)}
+                >
+                  <option value="">Date + Subject Mode</option>
+                  {sessions.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.title} ({s.session_date}) [{s.status}]
+                    </option>
+                  ))}
+                </Select>
+                {selectedSessionId && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="w-full"
+                    onClick={async () => {
+                      const res = await apiFetch("/api/sessions", {
+                        method: "PATCH",
+                        body: JSON.stringify({
+                          id: selectedSessionId,
+                          status: "completed",
+                        }),
+                      });
+                      if (!res.ok) {
+                        toast.error(res.data.error || "Could not end session");
+                        return;
+                      }
+                      toast.success("Attendance session completed");
+                      loadScannerContext();
+                    }}
+                  >
+                    End Selected Session
+                  </Button>
+                )}
+              </div>
             )}
+
+            <label className="flex items-start gap-2.5 p-3 rounded-xl bg-navy-900 border border-slate-800 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={autoMarkConfirmed}
+                onChange={(e) => setAutoMarkConfirmed(e.target.checked)}
+                className="mt-0.5 h-4 w-4 accent-cyan-400"
+              />
+              <span className="text-xs text-[#94A3B8]">
+                <strong className="text-slate-200">Auto-Mark High Confidence:</strong>{" "}
+                Automatically mark Present when match meets distance threshold (off = confirm each match).
+              </span>
+            </label>
 
             <Select
               label="Subject"
@@ -816,7 +1024,7 @@ export default function LiveFaceScannerPage() {
                 {scanLog.map((entry) => (
                   <div
                     key={entry.id}
-                    className="p-3 rounded-xl bg-[#0D1426] border border-slate-800 flex items-center justify-between gap-2"
+                    className="p-3 rounded-xl bg-navy-900 border border-slate-800 flex items-center justify-between gap-2"
                   >
                     <div className="min-w-0">
                       <p className="text-xs font-semibold text-white truncate">
@@ -855,6 +1063,21 @@ export default function LiveFaceScannerPage() {
             setCreateSessionOpen(false);
             setSessions((prev) => [newSess, ...prev]);
             setSelectedSessionId(newSess.id);
+          }}
+        />
+      )}
+
+      {manualFallbackOpen && (
+        <ManualFallbackModal
+          students={studentsList}
+          subjects={subjects}
+          defaultSubjectId={selectedSubjectId}
+          defaultClassId={selectedClassId}
+          defaultSessionId={selectedSessionId}
+          onClose={() => setManualFallbackOpen(false)}
+          onMarked={(entry) => {
+            setManualFallbackOpen(false);
+            setScanLog((prev) => [entry, ...prev.slice(0, 19)]);
           }}
         />
       )}
@@ -900,6 +1123,8 @@ function NewSessionModal({
       }
       toast.success("Attendance session started!");
       onCreated(res.data.data);
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to create attendance session");
     } finally {
       setSaving(false);
     }
@@ -952,11 +1177,133 @@ function NewSessionModal({
           ))}
         </Select>
         <div className="flex justify-end gap-2 pt-2">
-          <Button variant="outline" onClick={onClose} disabled={saving}>
+          <Button type="button" variant="outline" onClick={onClose} disabled={saving}>
             Cancel
           </Button>
           <Button type="submit" loading={saving}>
             Start Session
+          </Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+function ManualFallbackModal({
+  students,
+  subjects,
+  defaultSubjectId,
+  defaultClassId,
+  defaultSessionId,
+  onClose,
+  onMarked,
+}: {
+  students: Student[];
+  subjects: Subject[];
+  defaultSubjectId: string;
+  defaultClassId: string;
+  defaultSessionId: string;
+  onClose: () => void;
+  onMarked: (entry: ScanFeedEntry) => void;
+}) {
+  const [studentId, setStudentId] = useState(students[0]?.id || "");
+  const [subjectId, setSubjectId] = useState(defaultSubjectId || subjects[0]?.id || "");
+  const [status, setStatus] = useState<AttendanceStatus>("present");
+  const [notes, setNotes] = useState("Verified manually by faculty");
+  const [saving, setSaving] = useState(false);
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!studentId) {
+      toast.error("Select a student first.");
+      return;
+    }
+    setSaving(true);
+    try {
+      const res = await apiFetch("/api/mark-attendance", {
+        method: "POST",
+        body: JSON.stringify({
+          studentId,
+          sessionId: defaultSessionId || null,
+          subjectId: subjectId || null,
+          classId: defaultClassId || null,
+          status,
+          recognitionMethod: "manual",
+          notes,
+        }),
+      });
+      if (!res.ok) {
+        toast.error(res.data.error || res.data.message || "Could not save manual attendance");
+        return;
+      }
+      const st = students.find((s: any) => s.id === studentId) as any;
+      toast.success(`Manual ${status} recorded for ${st?.display_name || "student"}`);
+      onMarked({
+        id: `${studentId}-${Date.now()}`,
+        studentId,
+        displayName: st?.display_name || "Student",
+        rollNumber: st?.roll_number || "-",
+        confidence: 100,
+        status: "marked",
+        timestamp: new Date().toLocaleTimeString(),
+        note: `Manual (${status})`,
+      });
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to record manual attendance");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Modal open onClose={onClose} title="Manual Attendance Fallback" maxWidth="sm">
+      <form onSubmit={handleSave} className="space-y-4">
+        <Select
+          label="Student"
+          value={studentId}
+          onChange={(e) => setStudentId(e.target.value)}
+          required
+        >
+          <option value="">Select Student</option>
+          {students.map((s: any) => (
+            <option key={s.id} value={s.id}>
+              {s.display_name} ({s.roll_number})
+            </option>
+          ))}
+        </Select>
+        <Select
+          label="Subject"
+          value={subjectId}
+          onChange={(e) => setSubjectId(e.target.value)}
+        >
+          <option value="">Default Subject</option>
+          {subjects.map((sub) => (
+            <option key={sub.id} value={sub.id}>
+              {sub.code} — {sub.name}
+            </option>
+          ))}
+        </Select>
+        <Select
+          label="Status"
+          value={status}
+          onChange={(e) => setStatus(e.target.value as AttendanceStatus)}
+        >
+          <option value="present">Present</option>
+          <option value="late">Late</option>
+          <option value="absent">Absent</option>
+          <option value="excused">Excused</option>
+        </Select>
+        <Input
+          label="Reason / Verification Note"
+          value={notes}
+          onChange={(e) => setNotes(e.target.value)}
+        />
+        <div className="flex justify-end gap-2 pt-2">
+          <Button type="button" variant="outline" onClick={onClose} disabled={saving}>
+            Cancel
+          </Button>
+          <Button type="submit" loading={saving}>
+            Record Manual Attendance
           </Button>
         </div>
       </form>

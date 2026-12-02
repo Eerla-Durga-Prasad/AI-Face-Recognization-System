@@ -71,10 +71,17 @@ const REPORT_TYPES = [
   },
 ];
 
+function toLocalISODate(d: Date): string {
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
 export default function ReportsPage() {
   const { profile } = useAuth();
   const isStaff = profile?.role !== "student";
-  const today = new Date().toISOString().split("T")[0];
+  const today = toLocalISODate(new Date());
 
   const [reportType, setReportType] = useState("daily");
   const [startDate, setStartDate] = useState(today);
@@ -86,26 +93,40 @@ export default function ReportsPage() {
   const [students, setStudents] = useState<Student[]>([]);
   const [report, setReport] = useState<ReportPayload | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [exportingExcel, setExportingExcel] = useState(false);
 
   const selectReportPreset = (typeId: string) => {
     setReportType(typeId);
     const now = new Date();
-    const end = now.toISOString().split("T")[0];
+    const end = toLocalISODate(now);
     if (typeId === "daily") {
       setStartDate(end);
       setEndDate(end);
     } else if (typeId === "weekly") {
-      setStartDate(new Date(Date.now() - 6 * 86400000).toISOString().split("T")[0]);
+      const w = new Date(now);
+      w.setDate(w.getDate() - 6);
+      setStartDate(toLocalISODate(w));
       setEndDate(end);
     } else if (typeId === "monthly") {
-      setStartDate(new Date(Date.now() - 29 * 86400000).toISOString().split("T")[0]);
+      const m = new Date(now);
+      m.setDate(m.getDate() - 29);
+      setStartDate(toLocalISODate(m));
       setEndDate(end);
     }
   };
 
   const generateReport = useCallback(async () => {
+    if (startDate && endDate && startDate > endDate) {
+      const msg = "Start date cannot be later than end date.";
+      setError(msg);
+      toast.error(msg);
+      setLoading(false);
+      return;
+    }
+
     setLoading(true);
+    setError(null);
     try {
       const params = new URLSearchParams({
         type: reportType,
@@ -117,10 +138,16 @@ export default function ReportsPage() {
 
       const res = await apiFetch<ReportPayload>(`/api/reports?${params.toString()}`);
       if (!res.ok) {
-        toast.error(res.data.error || "Failed to generate report");
+        const msg = res.data.error || "Failed to generate report";
+        setError(msg);
+        toast.error(msg);
         return;
       }
       setReport(res.data.data);
+    } catch (err: any) {
+      const msg = err?.message || "Failed to generate report";
+      setError(msg);
+      toast.error(msg);
     } finally {
       setLoading(false);
     }
@@ -144,8 +171,12 @@ export default function ReportsPage() {
 
   const handlePDF = () => {
     if (!report) return;
-    exportReportAsPDF(report);
-    toast.success("PDF report downloaded");
+    try {
+      exportReportAsPDF(report);
+      toast.success("PDF report downloaded");
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to export PDF report");
+    }
   };
 
   const handleExcel = async () => {
@@ -154,6 +185,8 @@ export default function ReportsPage() {
     try {
       await exportReportAsExcel(report);
       toast.success("Excel (.xlsx) report downloaded");
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to export Excel report");
     } finally {
       setExportingExcel(false);
     }
@@ -164,8 +197,12 @@ export default function ReportsPage() {
       toast.info("No rows to export");
       return;
     }
-    exportReportAsCSV(report);
-    toast.success("CSV report downloaded");
+    try {
+      exportReportAsCSV(report);
+      toast.success("CSV report downloaded");
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to export CSV report");
+    }
   };
 
   return (
@@ -219,8 +256,8 @@ export default function ReportsPage() {
             onClick={() => selectReportPreset(rt.id)}
             className={`text-left p-4 rounded-2xl border transition-all cursor-pointer ${
               reportType === rt.id
-                ? "bg-[#182440] border-cyan-500/50 shadow-lg shadow-blue-600/15"
-                : "bg-[#111B32]/80 border-slate-800 hover:border-slate-700"
+                ? "bg-navy-700 border-cyan-500/50 shadow-lg shadow-blue-600/15"
+                : "bg-navy-800/80 border-slate-800 hover:border-slate-700"
             }`}
           >
             <rt.icon
@@ -291,12 +328,18 @@ export default function ReportsPage() {
       {/* Report Preview */}
       {loading ? (
         <Skeleton className="h-80 w-full" />
-      ) : !report ? (
+      ) : error || !report ? (
         <Card>
           <EmptyState
             icon={<FileText className="h-8 w-8" />}
             title="Report unavailable"
-            description="Could not load report data."
+            description={error || "Could not load report data."}
+            action={
+              <Button size="sm" variant="secondary" onClick={generateReport}>
+                <RefreshCw className="h-4 w-4" />
+                Retry
+              </Button>
+            }
           />
         </Card>
       ) : (
@@ -329,8 +372,8 @@ export default function ReportsPage() {
             />
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[700px]">
-                <thead className="bg-[#0D1426] border-b border-slate-800">
+              <table className="w-full min-w-175">
+                <thead className="bg-navy-900 border-b border-slate-800">
                   <tr>
                     <th className="px-4 py-3 text-left text-xs font-semibold text-[#94A3B8] uppercase">
                       Student
@@ -359,8 +402,8 @@ export default function ReportsPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/70 text-xs sm:text-sm">
-                  {report.summaryRows.map((row) => (
-                    <tr key={`${row.rollNumber}-${row.studentName}`}>
+                  {report.summaryRows.map((row, idx) => (
+                    <tr key={`${row.rollNumber}-${row.studentName}-${idx}`}>
                       <td className="px-4 py-3 font-medium text-white">
                         {row.studentName}
                       </td>

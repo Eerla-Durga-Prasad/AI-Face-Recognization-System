@@ -2,10 +2,12 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireAuth } from "@/lib/auth-server";
 import { checkRateLimit } from "@/lib/rate-limit";
 import {
+  getTeacherAssignedClassIds,
   isSchemaMissingError,
   loadSystemConfig,
   normalizeStudentRecord,
   resolveAttendanceReferences,
+  resolveStudentForAuthUser,
 } from "@/lib/db-helpers";
 
 export const dynamic = "force-dynamic";
@@ -14,7 +16,7 @@ export async function POST(request: NextRequest) {
   try {
     const authResult = await requireAuth(request, ["admin", "teacher"]);
     if ("errorResponse" in authResult) return authResult.errorResponse;
-    const { db, user } = authResult.auth;
+    const { db, profile, user } = authResult.auth;
 
     const rate = checkRateLimit(`mark-att:${user.id}`, 90, 60_000);
     if (!rate.allowed) {
@@ -33,12 +35,19 @@ export async function POST(request: NextRequest) {
     const confidence =
       typeof body.confidence === "number" ? body.confidence : null;
     const sessionId = body.sessionId ? String(body.sessionId) : null;
-    const date = String(body.date || new Date().toISOString().split("T")[0]);
-    const time = String(
-      body.time || new Date().toTimeString().split(" ")[0]
-    );
-    const deviceInfo = String(body.deviceInfo || "web-scanner");
-    const browserInfo = String(body.browserInfo || "browser");
+    const serverNow = new Date();
+    const serverDate = serverNow.toISOString().split("T")[0];
+    const serverTime = serverNow.toTimeString().split(" ")[0];
+    const date =
+      recognitionMethod === "manual" && typeof body.date === "string" && body.date
+        ? body.date
+        : serverDate;
+    const time =
+      recognitionMethod === "manual" && typeof body.time === "string" && body.time
+        ? body.time
+        : serverTime;
+    const deviceInfo = String(body.deviceInfo || "web-scanner").slice(0, 120);
+    const browserInfo = String(body.browserInfo || "browser").slice(0, 120);
     const notes = typeof body.notes === "string" ? body.notes.trim() : null;
 
     if (!studentId) {
@@ -55,26 +64,54 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const config = await loadSystemConfig(db);
     if (recognitionMethod === "face_recognition") {
-      const config = await loadSystemConfig(db);
-      const minConf = Math.min(config.confidenceThreshold, 45);
-      // Note: confidence from distanceToConfidence is (1 - distance)*100, e.g. distance 0.45 => 55%
+      // Derive minimum similarity score cleanly from configured distance threshold
+      const minConfFromDistance = Math.round(
+        (1 - config.recognitionDistanceThreshold) * 100
+      );
+      const minConf = Math.max(35, Math.min(minConfFromDistance, config.confidenceThreshold));
       if (confidence === null || confidence < minConf) {
         return NextResponse.json(
           {
             error:
-              "Recognition confidence is insufficient to mark attendance automatically.",
+              "Recognition confidence is insufficient to mark attendance automatically. Use manual verification instead.",
           },
           { status: 422 }
         );
       }
     }
 
-    // Fetch student to validate existence and department/class context
+    let sessionRecord: any = null;
+    if (sessionId) {
+      const { data: sess, error: sessErr } = await db
+        .from("attendance_sessions")
+        .select("id, status, class_id, subject_id, teacher_id")
+        .eq("id", sessionId)
+        .maybeSingle();
+
+      if (sessErr || !sess) {
+        return NextResponse.json(
+          { error: "Selected attendance session does not exist" },
+          { status: 404 }
+        );
+      }
+      if (sess.status !== "active") {
+        return NextResponse.json(
+          {
+            error: `Cannot mark attendance on a ${sess.status} session. Select or start an active session.`,
+          },
+          { status: 409 }
+        );
+      }
+      sessionRecord = sess;
+    }
+
+    // Fetch student to validate existence, enrollment status, consent, and class context
     const { data: student, error: studentErr } = await db
       .from("students")
       .select(
-        "id, user_id, roll_number, department_id, class_id, year, semester, section"
+        "id, user_id, roll_number, department_id, class_id, year, semester, section, biometric_consent, face_registered, enrollment_status"
       )
       .eq("id", studentId)
       .maybeSingle();
@@ -83,9 +120,29 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Student not found" }, { status: 404 });
     }
 
+    if (student.enrollment_status === "inactive") {
+      return NextResponse.json(
+        { error: "Student enrollment is inactive" },
+        { status: 422 }
+      );
+    }
+
+    if (
+      recognitionMethod === "face_recognition" &&
+      (!student.face_registered || student.biometric_consent === false)
+    ) {
+      return NextResponse.json(
+        {
+          error:
+            "Student does not have active consented facial enrollment. Use manual attendance instead.",
+        },
+        { status: 422 }
+      );
+    }
+
     const { subjectId, classId } = await resolveAttendanceReferences(db, {
-      subjectId: body.subjectId,
-      classId: body.classId,
+      subjectId: body.subjectId || sessionRecord?.subject_id,
+      classId: body.classId || sessionRecord?.class_id,
       departmentId: student.department_id,
       studentClassId: student.class_id,
       teacherId: user.id,
@@ -93,6 +150,22 @@ export async function POST(request: NextRequest) {
       semester: student.semester,
       section: student.section,
     });
+
+    if (profile.role === "teacher") {
+      const assignedClassIds = await getTeacherAssignedClassIds(db, user.id);
+      const authorizedClass =
+        assignedClassIds.includes(classId) ||
+        (sessionRecord && sessionRecord.teacher_id === user.id);
+      if (!authorizedClass) {
+        return NextResponse.json(
+          {
+            error:
+              "Forbidden: teachers can only mark attendance for their assigned classes",
+          },
+          { status: 403 }
+        );
+      }
+    }
 
     // Check duplicate for same session OR same (student, subject, date)
     if (sessionId) {
@@ -231,7 +304,7 @@ export async function GET(request: NextRequest) {
   try {
     const authResult = await requireAuth(request);
     if ("errorResponse" in authResult) return authResult.errorResponse;
-    const { db, profile, user } = authResult.auth;
+    const { db, serviceDb, profile, user } = authResult.auth;
 
     const { searchParams } = new URL(request.url);
     const studentId = searchParams.get("studentId");
@@ -245,12 +318,15 @@ export async function GET(request: NextRequest) {
     const search = (searchParams.get("search") || "").trim().toLowerCase();
 
     let ownStudentId: string | null = null;
+    const queryDb = profile.role === "student" ? serviceDb || db : db;
+
     if (profile.role === "student") {
-      const { data: ownStudent } = await db
-        .from("students")
-        .select("id")
-        .eq("user_id", user.id)
-        .maybeSingle();
+      const ownStudent = await resolveStudentForAuthUser(
+        db,
+        serviceDb,
+        user.id,
+        user.email
+      );
 
       if (!ownStudent) {
         return NextResponse.json({
@@ -262,13 +338,18 @@ export async function GET(request: NextRequest) {
       ownStudentId = ownStudent.id;
     }
 
-    let query = db
+    let teacherAssignedClassIds: string[] | null = null;
+    if (profile.role === "teacher") {
+      teacherAssignedClassIds = await getTeacherAssignedClassIds(db, user.id);
+    }
+
+    let query = queryDb
       .from("attendance")
       .select(
         `
         *,
         students!attendance_student_id_fkey(
-          id, roll_number, department_id, year, semester, section,
+          id, roll_number, full_name, registration_number, department_id, year, semester, section,
           profiles!students_user_id_fkey(full_name, email),
           departments(id, name, code)
         ),
@@ -284,6 +365,16 @@ export async function GET(request: NextRequest) {
       query = query.eq("student_id", ownStudentId);
     } else if (studentId) {
       query = query.eq("student_id", studentId);
+    }
+
+    if (teacherAssignedClassIds) {
+      if (teacherAssignedClassIds.length > 0) {
+        query = query.or(
+          `teacher_id.eq.${user.id},class_id.in.(${teacherAssignedClassIds.join(",")})`
+        );
+      } else {
+        query = query.eq("teacher_id", user.id);
+      }
     }
 
     if (date) query = query.eq("date", date);
@@ -351,7 +442,7 @@ export async function PATCH(request: NextRequest) {
   try {
     const authResult = await requireAuth(request, ["admin", "teacher"]);
     if ("errorResponse" in authResult) return authResult.errorResponse;
-    const { db } = authResult.auth;
+    const { db, profile, user } = authResult.auth;
 
     const body = await request.json();
     const id = String(body.id || "").trim();
@@ -363,6 +454,24 @@ export async function PATCH(request: NextRequest) {
         { error: "Valid attendance id and status are required" },
         { status: 400 }
       );
+    }
+
+    if (profile.role === "teacher") {
+      const { data: rec } = await db
+        .from("attendance")
+        .select("id, teacher_id, class_id")
+        .eq("id", id)
+        .maybeSingle();
+      if (!rec) {
+        return NextResponse.json({ error: "Attendance record not found" }, { status: 404 });
+      }
+      const assigned = await getTeacherAssignedClassIds(db, user.id);
+      if (rec.teacher_id !== user.id && (!rec.class_id || !assigned.includes(rec.class_id))) {
+        return NextResponse.json(
+          { error: "Forbidden: record does not belong to your assigned classes" },
+          { status: 403 }
+        );
+      }
     }
 
     const extRes = await db

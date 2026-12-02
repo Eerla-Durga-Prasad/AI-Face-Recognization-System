@@ -189,7 +189,7 @@ export default function ProfilePage() {
                 <label className="block text-sm font-medium text-slate-300 mb-1.5">
                   Account Role
                 </label>
-                <div className="h-11 px-3.5 rounded-xl bg-[#0D1426] border border-slate-800 flex items-center text-sm text-slate-300 capitalize">
+                <div className="h-11 px-3.5 rounded-xl bg-navy-900 border border-slate-800 flex items-center text-sm text-slate-300 capitalize">
                   {profile?.role}
                 </div>
               </div>

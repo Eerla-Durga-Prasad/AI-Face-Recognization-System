@@ -19,7 +19,6 @@ import {
   Cpu,
   Lock,
   Sparkles,
-  Activity,
 } from "lucide-react";
 import { BrandLogo } from "@/components/BrandLogo";
 import { Button } from "@/components/ui";
@@ -136,6 +135,21 @@ export default function LandingPage() {
   }, []);
 
   useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMobileMenuOpen(false);
+    };
+    const onResize = () => {
+      if (window.innerWidth >= 768) setMobileMenuOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("resize", onResize);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("resize", onResize);
+    };
+  }, []);
+
+  useEffect(() => {
     let cancelled = false;
     fetch("/api/public-stats")
       .then((res) => res.json())
@@ -161,14 +175,14 @@ export default function LandingPage() {
   const currentYear = new Date().getFullYear();
 
   return (
-    <div className="min-h-screen bg-[#070B18] text-[#F8FAFC] flex flex-col">
+    <div className="min-h-screen bg-navy-950 text-[#F8FAFC] flex flex-col">
       {/* Sticky Navbar */}
       <header
         className={cn(
           "sticky top-0 z-50 transition-all duration-300",
           scrolled
-            ? "bg-[#070B18]/85 backdrop-blur-xl border-b border-slate-800/80 shadow-lg shadow-black/25"
-            : "bg-[#070B18]/60 backdrop-blur-md border-b border-transparent"
+            ? "bg-navy-950/85 backdrop-blur-xl border-b border-slate-800/80 shadow-lg shadow-black/25"
+            : "bg-navy-950/60 backdrop-blur-md border-b border-transparent"
         )}
       >
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
@@ -229,7 +243,7 @@ export default function LandingPage() {
 
         {/* Mobile Drawer */}
         {mobileMenuOpen && (
-          <div className="md:hidden bg-[#0D1426] border-t border-slate-800 px-4 py-4 space-y-2">
+          <div className="md:hidden bg-navy-900 border-t border-slate-800 px-4 py-4 space-y-2">
             {NAV_ITEMS.map((item) => (
               <a
                 key={item.id}
@@ -272,11 +286,11 @@ export default function LandingPage() {
         <section className="relative overflow-hidden py-14 sm:py-20 lg:py-24 px-4 sm:px-6 lg:px-8">
           {/* Subtle ambient radial gradients */}
           <div
-            className="pointer-events-none absolute -top-24 left-1/4 w-80 h-80 rounded-full bg-[#2563EB]/15 blur-3xl"
+            className="pointer-events-none absolute -top-24 left-1/4 w-80 h-80 rounded-full bg-primary-600/15 blur-3xl"
             aria-hidden="true"
           />
           <div
-            className="pointer-events-none absolute bottom-0 right-1/5 w-96 h-96 rounded-full bg-[#8B5CF6]/15 blur-3xl"
+            className="pointer-events-none absolute bottom-0 right-1/5 w-96 h-96 rounded-full bg-violet-500/15 blur-3xl"
             aria-hidden="true"
           />
 
@@ -288,7 +302,7 @@ export default function LandingPage() {
               transition={{ duration: 0.45 }}
               className="lg:col-span-6 text-center lg:text-left"
             >
-              <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#111B32] border border-cyan-500/30 text-cyan-300 text-xs font-medium mb-6">
+              <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-navy-800 border border-cyan-500/30 text-cyan-300 text-xs font-medium mb-6">
                 <Sparkles className="h-3.5 w-3.5" />
                 AI Facial Recognition Attendance Platform
               </div>
@@ -334,95 +348,92 @@ export default function LandingPage() {
               </div>
             </motion.div>
 
-            {/* Right Interactive Facial Recognition Preview */}
+            {/* Right Interactive Facial Recognition Preview (Clickable -> /scanner) */}
             <motion.div
               initial={{ opacity: 0, y: 18 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.5, delay: 0.1 }}
               className="lg:col-span-6"
             >
-              <div className="glass-card gradient-border rounded-3xl p-4 sm:p-6 shadow-2xl">
-                <div className="flex items-center justify-between pb-4 mb-4 border-b border-slate-800">
-                  <div className="flex items-center gap-2">
-                    <span className="w-2.5 h-2.5 rounded-full bg-red-400/80" />
-                    <span className="w-2.5 h-2.5 rounded-full bg-amber-400/80" />
-                    <span className="w-2.5 h-2.5 rounded-full bg-emerald-400/80" />
-                    <span className="ml-2 text-xs font-medium text-slate-400">
-                      Live Scanner Interface Preview
+              <Link
+                href="/scanner"
+                aria-label="Open Live Face Recognition Scanner"
+                className="block group rounded-3xl focus:outline-none focus:ring-2 focus:ring-cyan-400/60"
+              >
+                <div className="glass-card glass-card-hover gradient-border rounded-3xl p-4 sm:p-6 shadow-2xl transition-all group-hover:border-cyan-500/40">
+                  <div className="flex items-center justify-between pb-4 mb-4 border-b border-slate-800">
+                    <div className="flex items-center gap-2">
+                      <span className="w-2.5 h-2.5 rounded-full bg-red-400/80" />
+                      <span className="w-2.5 h-2.5 rounded-full bg-amber-400/80" />
+                      <span className="w-2.5 h-2.5 rounded-full bg-emerald-400/80" />
+                      <span className="ml-2 text-xs font-medium text-slate-300 group-hover:text-white transition-colors">
+                        Live Scanner Interface Preview
+                      </span>
+                    </div>
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-cyan-500/10 border border-cyan-500/30 text-cyan-300 text-[11px] font-medium group-hover:bg-cyan-500/20 transition-colors">
+                      Open Scanner
+                      <ArrowRight className="h-3 w-3" />
                     </span>
                   </div>
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-emerald-300 text-[11px] font-medium">
-                    <Activity className="h-3 w-3" />
-                    128-d Vector Match
-                  </span>
-                </div>
 
-                <div className="grid sm:grid-cols-5 gap-4 items-stretch">
-                  {/* Simulated Camera Viewport Graphic */}
-                  <div className="sm:col-span-3 relative rounded-2xl bg-[#070B18] border border-slate-800 p-5 flex flex-col items-center justify-center min-h-[220px] overflow-hidden">
-                    <div
-                      className="absolute inset-0 opacity-20"
-                      style={{
-                        backgroundImage:
-                          "radial-gradient(circle at 1px 1px, rgba(56, 189, 248, 0.35) 1px, transparent 0)",
-                        backgroundSize: "18px 18px",
-                      }}
-                    />
-                    <div className="relative w-32 h-32 sm:w-36 sm:h-36 flex items-center justify-center">
-                      {/* Corner detection brackets */}
-                      <span className="absolute top-0 left-0 w-5 h-5 border-t-2 border-l-2 border-cyan-400 rounded-tl-md" />
-                      <span className="absolute top-0 right-0 w-5 h-5 border-t-2 border-r-2 border-cyan-400 rounded-tr-md" />
-                      <span className="absolute bottom-0 left-0 w-5 h-5 border-b-2 border-l-2 border-violet-400 rounded-bl-md" />
-                      <span className="absolute bottom-0 right-0 w-5 h-5 border-b-2 border-r-2 border-violet-400 rounded-br-md" />
+                  <div className="grid sm:grid-cols-5 gap-4 items-stretch">
+                    {/* Interactive Camera Launcher Panel (No fake animations or simulated results) */}
+                    <div className="sm:col-span-3 relative rounded-2xl bg-navy-950 border border-slate-800 group-hover:border-cyan-500/30 p-5 flex flex-col items-center justify-center min-h-55 overflow-hidden transition-colors">
+                      <div className="relative w-32 h-32 sm:w-36 sm:h-36 flex items-center justify-center">
+                        <span className="absolute top-0 left-0 w-5 h-5 border-t-2 border-l-2 border-cyan-400 rounded-tl-md" />
+                        <span className="absolute top-0 right-0 w-5 h-5 border-t-2 border-r-2 border-cyan-400 rounded-tr-md" />
+                        <span className="absolute bottom-0 left-0 w-5 h-5 border-b-2 border-l-2 border-violet-400 rounded-bl-md" />
+                        <span className="absolute bottom-0 right-0 w-5 h-5 border-b-2 border-r-2 border-violet-400 rounded-br-md" />
 
-                      <div className="w-20 h-20 rounded-2xl bg-gradient-to-br from-blue-600/20 to-violet-600/20 border border-cyan-500/30 flex items-center justify-center">
-                        <ScanFace className="h-10 w-10 text-cyan-300" />
+                        <div className="w-20 h-20 rounded-2xl bg-linear-to-br from-blue-600/20 to-violet-600/20 border border-cyan-500/30 flex items-center justify-center group-hover:scale-105 transition-transform">
+                          <Camera className="h-9 w-9 text-cyan-300" />
+                        </div>
+                      </div>
+                      <div className="relative mt-4 flex items-center gap-2 text-xs text-slate-300 bg-navy-800 px-3 py-1.5 rounded-lg border border-slate-700/70">
+                        <ScanFace className="h-3.5 w-3.5 text-cyan-400" />
+                        Click to Launch Live Webcam Scanner
                       </div>
                     </div>
-                    <div className="relative mt-4 flex items-center gap-2 text-xs text-slate-300 bg-[#111B32] px-3 py-1.5 rounded-lg border border-slate-700/70">
-                      <span className="w-2 h-2 rounded-full bg-cyan-400 animate-pulse" />
-                      68-Point Landmarks • TinyFaceDetector
+
+                    {/* Real Pipeline Capabilities */}
+                    <div className="sm:col-span-2 flex flex-col justify-between gap-2.5">
+                      {[
+                        {
+                          label: "TinyFaceDetector",
+                          sub: "Real webcam face detection box",
+                          color: "text-cyan-400",
+                        },
+                        {
+                          label: "Supabase Match",
+                          sub: "Consented student records (staff)",
+                          color: "text-blue-400",
+                        },
+                        {
+                          label: "Session Guard",
+                          sub: "Read-only preview, zero auto-mark",
+                          color: "text-violet-400",
+                        },
+                      ].map((node) => (
+                        <div
+                          key={node.label}
+                          className="rounded-xl bg-navy-900 border border-slate-800/90 p-3"
+                        >
+                          <p className={cn("text-xs font-semibold", node.color)}>
+                            {node.label}
+                          </p>
+                          <p className="text-[11px] text-[#94A3B8] mt-0.5">{node.sub}</p>
+                        </div>
+                      ))}
                     </div>
                   </div>
-
-                  {/* Pipeline Steps Card */}
-                  <div className="sm:col-span-2 flex flex-col justify-between gap-2.5">
-                    {[
-                      {
-                        label: "Face Detection",
-                        sub: "Single-face & lighting check",
-                        color: "text-cyan-400",
-                      },
-                      {
-                        label: "Descriptor Match",
-                        sub: "Euclidean distance check",
-                        color: "text-blue-400",
-                      },
-                      {
-                        label: "Session Guard",
-                        sub: "DB unique constraint",
-                        color: "text-violet-400",
-                      },
-                    ].map((node) => (
-                      <div
-                        key={node.label}
-                        className="rounded-xl bg-[#0D1426] border border-slate-800/90 p-3"
-                      >
-                        <p className={cn("text-xs font-semibold", node.color)}>
-                          {node.label}
-                        </p>
-                        <p className="text-[11px] text-[#94A3B8] mt-0.5">{node.sub}</p>
-                      </div>
-                    ))}
-                  </div>
                 </div>
-              </div>
+              </Link>
             </motion.div>
           </div>
         </section>
 
         {/* Statistics Section (Database-Verified Only, Zero Fabricated Metrics) */}
-        <section className="py-12 px-4 sm:px-6 lg:px-8 border-y border-slate-800/80 bg-[#0D1426]/60">
+        <section className="py-12 px-4 sm:px-6 lg:px-8 border-y border-slate-800/80 bg-navy-900/60">
           <div className="max-w-7xl mx-auto">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-6">
               <p className="text-xs font-semibold uppercase tracking-wider text-cyan-400">
@@ -508,7 +519,7 @@ export default function LandingPage() {
         </section>
 
         {/* Features Section */}
-        <section id="features" className="py-16 sm:py-24 px-4 sm:px-6 lg:px-8">
+        <section id="features" className="scroll-mt-16 py-16 sm:py-24 px-4 sm:px-6 lg:px-8">
           <div className="max-w-7xl mx-auto">
             <div className="text-center max-w-2xl mx-auto mb-12 sm:mb-16">
               <span className="text-xs font-semibold uppercase tracking-wider text-cyan-400">
@@ -535,7 +546,7 @@ export default function LandingPage() {
                 >
                   <div
                     className={cn(
-                      "w-11 h-11 rounded-xl bg-gradient-to-br flex items-center justify-center text-white mb-4 shadow-lg",
+                      "w-11 h-11 rounded-xl bg-linear-to-br flex items-center justify-center text-white mb-4 shadow-lg",
                       feature.accent
                     )}
                   >
@@ -556,7 +567,7 @@ export default function LandingPage() {
         {/* How It Works */}
         <section
           id="how-it-works"
-          className="py-16 sm:py-24 px-4 sm:px-6 lg:px-8 bg-[#0D1426]/65 border-y border-slate-800/80"
+          className="scroll-mt-16 py-16 sm:py-24 px-4 sm:px-6 lg:px-8 bg-navy-900/65 border-y border-slate-800/80"
         >
           <div className="max-w-7xl mx-auto">
             <div className="text-center max-w-2xl mx-auto mb-12 sm:mb-16">
@@ -575,7 +586,7 @@ export default function LandingPage() {
                   key={item.step}
                   className="glass-card rounded-2xl p-6 sm:p-7 flex flex-col items-start"
                 >
-                  <span className="inline-flex items-center justify-center px-3 py-1 rounded-full bg-gradient-to-r from-blue-600/20 to-violet-600/20 border border-blue-500/30 text-cyan-300 text-xs font-bold tracking-widest mb-5">
+                  <span className="inline-flex items-center justify-center px-3 py-1 rounded-full bg-linear-to-r from-blue-600/20 to-violet-600/20 border border-blue-500/30 text-cyan-300 text-xs font-bold tracking-widest mb-5">
                     {item.step}
                   </span>
                   <h3 className="text-xl font-semibold text-[#F8FAFC] mb-2.5">
@@ -591,7 +602,7 @@ export default function LandingPage() {
         </section>
 
         {/* About Our College */}
-        <section id="about" className="py-16 sm:py-24 px-4 sm:px-6 lg:px-8">
+        <section id="about" className="scroll-mt-16 py-16 sm:py-24 px-4 sm:px-6 lg:px-8">
           <div className="max-w-7xl mx-auto grid lg:grid-cols-12 gap-10 items-center">
             <div className="lg:col-span-6 space-y-5">
               <span className="text-xs font-semibold uppercase tracking-wider text-cyan-400">
@@ -611,7 +622,7 @@ export default function LandingPage() {
                   "Responsive web interface accessible on classroom laptops, tablets, and mobile devices.",
                 ].map((point) => (
                   <li key={point} className="flex items-start gap-3 text-sm text-slate-300">
-                    <CheckCircle2 className="h-5 w-5 text-[#10B981] flex-shrink-0 mt-0.5" />
+                    <CheckCircle2 className="h-5 w-5 text-[#10B981] shrink-0 mt-0.5" />
                     <span>{point}</span>
                   </li>
                 ))}
@@ -620,8 +631,8 @@ export default function LandingPage() {
 
             <div className="lg:col-span-6">
               <div className="glass-card rounded-3xl p-6 sm:p-8 space-y-6">
-                <div className="rounded-2xl bg-[#070B18] border border-slate-800 p-6 flex flex-col items-center text-center">
-                  <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-[#2563EB] to-[#8B5CF6] flex items-center justify-center mb-4 shadow-lg shadow-blue-600/20">
+                <div className="rounded-2xl bg-navy-950 border border-slate-800 p-6 flex flex-col items-center text-center">
+                  <div className="w-16 h-16 rounded-2xl bg-linear-to-br from-primary-600 to-violet-500 flex items-center justify-center mb-4 shadow-lg shadow-blue-600/20">
                     <Building2 className="h-8 w-8 text-white" />
                   </div>
                   <h3 className="text-lg font-semibold text-[#F8FAFC]">
@@ -634,17 +645,17 @@ export default function LandingPage() {
                 </div>
 
                 <div className="grid grid-cols-3 gap-3 text-center">
-                  <div className="rounded-xl bg-[#0D1426] border border-slate-800 p-3.5">
+                  <div className="rounded-xl bg-navy-900 border border-slate-800 p-3.5">
                     <p className="text-lg sm:text-xl font-bold text-cyan-400">
                       {statsVerified && stats ? stats.departmentsCount : "7"}
                     </p>
                     <p className="text-[11px] text-[#94A3B8] mt-0.5">Default Depts</p>
                   </div>
-                  <div className="rounded-xl bg-[#0D1426] border border-slate-800 p-3.5">
+                  <div className="rounded-xl bg-navy-900 border border-slate-800 p-3.5">
                     <p className="text-lg sm:text-xl font-bold text-violet-400">3 Roles</p>
                     <p className="text-[11px] text-[#94A3B8] mt-0.5">Admin / Faculty / Student</p>
                   </div>
-                  <div className="rounded-xl bg-[#0D1426] border border-slate-800 p-3.5">
+                  <div className="rounded-xl bg-navy-900 border border-slate-800 p-3.5">
                     <p className="text-lg sm:text-xl font-bold text-emerald-400">3 Formats</p>
                     <p className="text-[11px] text-[#94A3B8] mt-0.5">PDF / XLSX / CSV</p>
                   </div>
@@ -657,7 +668,7 @@ export default function LandingPage() {
         {/* CTA Section */}
         <section className="py-16 sm:py-20 px-4 sm:px-6 lg:px-8">
           <div className="max-w-5xl mx-auto">
-            <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-[#1E3A8A] via-[#4C1D95] to-[#581C87] border border-white/10 p-8 sm:p-12 text-center shadow-2xl">
+            <div className="relative overflow-hidden rounded-3xl bg-linear-to-r from-[#1E3A8A] via-[#4C1D95] to-[#581C87] border border-white/10 p-8 sm:p-12 text-center shadow-2xl">
               <h2 className="text-2xl sm:text-4xl font-bold text-white mb-4">
                 Ready to Transform Your Attendance System?
               </h2>
@@ -669,7 +680,7 @@ export default function LandingPage() {
                 <Link href="/register" className="w-full sm:w-auto">
                   <Button
                     size="lg"
-                    className="w-full sm:w-auto bg-white text-[#070B18] hover:bg-slate-100 bg-none shadow-lg"
+                    className="w-full sm:w-auto bg-white text-navy-950 hover:bg-slate-100 bg-none shadow-lg"
                   >
                     Get Started
                     <ArrowRight className="h-4 w-4" />
@@ -691,7 +702,7 @@ export default function LandingPage() {
       </main>
 
       {/* Footer */}
-      <footer className="border-t border-slate-800/80 bg-[#0D1426] py-12 px-4 sm:px-6 lg:px-8">
+      <footer className="border-t border-slate-800/80 bg-navy-900 py-12 px-4 sm:px-6 lg:px-8">
         <div className="max-w-7xl mx-auto">
           <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-8 mb-10">
             <div className="space-y-3">

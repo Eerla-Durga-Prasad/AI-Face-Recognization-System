@@ -38,7 +38,7 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" className="dark" suppressHydrationWarning>
-      <body className="min-h-screen bg-[#070B18] text-[#F8FAFC] antialiased">
+      <body className="min-h-screen bg-navy-950 text-[#F8FAFC] antialiased">
         <Providers>
           <AuthGuard>{children}</AuthGuard>
         </Providers>

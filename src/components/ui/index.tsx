@@ -27,22 +27,22 @@ export function Button({
       type={type}
       className={cn(
         "inline-flex items-center justify-center gap-2 font-medium rounded-xl transition-all duration-200 cursor-pointer",
-        "focus:outline-none focus:ring-2 focus:ring-cyan-400/50 focus:ring-offset-2 focus:ring-offset-[#070B18]",
+        "focus:outline-none focus:ring-2 focus:ring-cyan-400/50 focus:ring-offset-2 focus:ring-offset-navy-950",
         "disabled:opacity-50 disabled:cursor-not-allowed",
         {
-          "bg-gradient-to-r from-[#2563EB] via-[#6366F1] to-[#8B5CF6] text-white hover:brightness-110 shadow-lg shadow-blue-600/25 active:scale-[0.98]":
+          "bg-linear-to-r from-[#2563EB] via-[#6366F1] to-[#8B5CF6] text-white hover:brightness-110 shadow-lg shadow-blue-600/25 active:scale-[0.98]":
             variant === "primary",
-          "bg-[#182440] text-[#F8FAFC] border border-slate-700/70 hover:bg-[#1e2d50] hover:border-slate-600":
+          "bg-navy-700 text-[#F8FAFC] border border-slate-700/70 hover:bg-[#1e2d50] hover:border-slate-600":
             variant === "secondary",
-          "border border-slate-700/80 text-[#F8FAFC] bg-transparent hover:bg-[#182440]/70 hover:border-cyan-500/40":
+          "border border-slate-700/80 text-[#F8FAFC] bg-transparent hover:bg-navy-700/70 hover:border-cyan-500/40":
             variant === "outline",
-          "text-[#94A3B8] hover:text-[#F8FAFC] hover:bg-white/[0.06]":
+          "text-[#94A3B8] hover:text-[#F8FAFC] hover:bg-white/6":
             variant === "ghost",
           "bg-[#EF4444] text-white hover:bg-red-600 shadow-lg shadow-red-600/20 active:scale-[0.98]":
             variant === "danger",
-          "px-3 py-1.5 text-xs sm:text-sm min-h-[34px]": size === "sm",
-          "px-4 py-2.5 text-sm min-h-[40px]": size === "md",
-          "px-6 py-3 text-base min-h-[48px]": size === "lg",
+          "px-3 py-1.5 text-xs sm:text-sm min-h-8.5": size === "sm",
+          "px-4 py-2.5 text-sm min-h-10": size === "md",
+          "px-6 py-3 text-base min-h-12": size === "lg",
           "cursor-wait": loading,
         },
         className
@@ -50,7 +50,7 @@ export function Button({
       disabled={disabled || loading}
       {...props}
     >
-      {loading && <Loader2 className="h-4 w-4 animate-spin flex-shrink-0" />}
+      {loading && <Loader2 className="h-4 w-4 animate-spin shrink-0" />}
       {!loading && icon}
       {children}
     </button>
@@ -92,7 +92,7 @@ export function Input({
         <input
           type={type}
           className={cn(
-            "flex h-11 w-full rounded-xl border border-slate-700/70 bg-[#0D1426] px-3.5 py-2.5 text-sm text-[#F8FAFC]",
+            "flex h-11 w-full rounded-xl border border-slate-700/70 bg-navy-900 px-3.5 py-2.5 text-sm text-[#F8FAFC]",
             "placeholder:text-slate-500",
             "focus:outline-none focus:ring-2 focus:ring-cyan-500/30 focus:border-cyan-500/70",
             "disabled:cursor-not-allowed disabled:opacity-60",
@@ -138,7 +138,7 @@ export function Select({
       )}
       <select
         className={cn(
-          "flex h-11 w-full rounded-xl border border-slate-700/70 bg-[#0D1426] px-3.5 py-2.5 text-sm text-[#F8FAFC]",
+          "flex h-11 w-full rounded-xl border border-slate-700/70 bg-navy-900 px-3.5 py-2.5 text-sm text-[#F8FAFC]",
           "focus:outline-none focus:ring-2 focus:ring-cyan-500/30 focus:border-cyan-500/70",
           "disabled:cursor-not-allowed disabled:opacity-60 transition-all duration-200",
           error && "border-red-500/70",
@@ -215,7 +215,7 @@ export function StatCard({
         </div>
         <div
           className={cn(
-            "p-2.5 sm:p-3 rounded-xl border flex-shrink-0",
+            "p-2.5 sm:p-3 rounded-xl border shrink-0",
             iconColors[color]
           )}
         >
@@ -235,7 +235,7 @@ export function Skeleton({ className, variant = "rectangular" }: SkeletonProps) 
   return (
     <div
       className={cn(
-        "animate-pulse bg-[#182440]",
+        "animate-pulse bg-navy-700",
         variant === "text" && "h-4 rounded",
         variant === "circular" && "rounded-full",
         variant === "rectangular" && "rounded-xl",
@@ -290,7 +290,7 @@ export function EmptyState({
   return (
     <div className="flex flex-col items-center justify-center py-12 px-4 text-center">
       {icon && (
-        <div className="mb-4 p-4 rounded-2xl bg-[#182440] text-slate-400 border border-slate-700/50">
+        <div className="mb-4 p-4 rounded-2xl bg-navy-700 text-slate-400 border border-slate-700/50">
           {icon}
         </div>
       )}
@@ -328,7 +328,7 @@ export function Avatar({ src, name, size = "md", className }: AvatarProps) {
   return (
     <div
       className={cn(
-        "rounded-full flex items-center justify-center bg-gradient-to-br from-blue-600 via-violet-600 to-purple-600 text-white font-semibold overflow-hidden flex-shrink-0",
+        "rounded-full flex items-center justify-center bg-linear-to-br from-blue-600 via-violet-600 to-purple-600 text-white font-semibold overflow-hidden shrink-0",
         sizes[size],
         className
       )}
@@ -386,7 +386,7 @@ export function Modal({
       />
       <div
         className={cn(
-          "relative z-10 w-full bg-[#111B32] border border-slate-700/70 rounded-2xl shadow-2xl max-h-[90vh] flex flex-col overflow-hidden",
+          "relative z-10 w-full bg-navy-800 border border-slate-700/70 rounded-2xl shadow-2xl max-h-[90vh] flex flex-col overflow-hidden",
           widths[maxWidth]
         )}
         role="dialog"
@@ -439,7 +439,7 @@ export function ConfirmDialog({
     <Modal open={open} onClose={onClose} title={title} maxWidth="sm">
       <div className="space-y-5">
         <div className="flex items-start gap-3 p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/20">
-          <AlertTriangle className="h-5 w-5 text-amber-400 flex-shrink-0 mt-0.5" />
+          <AlertTriangle className="h-5 w-5 text-amber-400 shrink-0 mt-0.5" />
           <p className="text-sm text-slate-300 leading-relaxed">{description}</p>
         </div>
         <div className="flex items-center justify-end gap-3">

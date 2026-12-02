@@ -224,3 +224,62 @@ export function normalizeStudentRecord(student: any) {
     display_photo: photoUrl,
   };
 }
+
+/**
+ * Resolves the student row belonging to an authenticated user.
+ * If no direct user_id link exists yet, safely links an unlinked student record
+ * whose verified email matches authUserEmail (using serviceDb when available).
+ */
+export async function resolveStudentForAuthUser(
+  db: SupabaseClient,
+  serviceDb: SupabaseClient | null,
+  userId: string,
+  authUserEmail?: string | null
+) {
+  const reader = serviceDb || db;
+  const selectCols = "*, departments(id, name, code), classes(id, name, section, teacher_id)";
+
+  const { data: directMatch } = await reader
+    .from("students")
+    .select(selectCols)
+    .eq("user_id", userId)
+    .maybeSingle();
+
+  if (directMatch) return directMatch;
+
+  const cleanEmail = (authUserEmail || "").trim().toLowerCase();
+  if (!cleanEmail || !serviceDb) return null;
+
+  const { data: emailMatch } = await serviceDb
+    .from("students")
+    .select(selectCols)
+    .is("user_id", null)
+    .ilike("email", cleanEmail)
+    .maybeSingle();
+
+  if (!emailMatch) return null;
+
+  const { data: linked } = await serviceDb
+    .from("students")
+    .update({ user_id: userId })
+    .eq("id", emailMatch.id)
+    .is("user_id", null)
+    .select(selectCols)
+    .maybeSingle();
+
+  return linked || emailMatch;
+}
+
+/**
+ * Returns the class IDs assigned to a teacher user.
+ */
+export async function getTeacherAssignedClassIds(
+  db: SupabaseClient,
+  teacherId: string
+): Promise<string[]> {
+  const { data } = await db
+    .from("classes")
+    .select("id")
+    .eq("teacher_id", teacherId);
+  return (data || []).map((c: { id: string }) => c.id);
+}

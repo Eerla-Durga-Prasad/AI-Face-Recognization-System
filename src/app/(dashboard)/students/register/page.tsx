@@ -26,7 +26,7 @@ import {
   Badge,
   Skeleton,
 } from "@/components/ui";
-import type { Department } from "@/types";
+import type { ClassGroup, Department } from "@/types";
 
 interface CapturedSample {
   descriptor: number[];
@@ -41,14 +41,17 @@ function RegisterStudentContent() {
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const isMountedRef = useRef(true);
 
   const [departments, setDepartments] = useState<Department[]>([]);
+  const [classes, setClasses] = useState<ClassGroup[]>([]);
   const [form, setForm] = useState({
     fullName: "",
     rollNumber: "",
     registrationNumber: "",
     email: "",
     departmentId: "",
+    classId: "",
     branch: "",
     year: 1,
     semester: 1,
@@ -82,21 +85,37 @@ function RegisterStudentContent() {
   }, []);
 
   useEffect(() => {
+    isMountedRef.current = true;
     return () => {
+      isMountedRef.current = false;
       stopCamera();
     };
   }, [stopCamera]);
 
   useEffect(() => {
-    apiFetch<Department[]>("/api/departments").then((res) => {
-      if (res.ok && Array.isArray(res.data.data)) {
-        setDepartments(res.data.data);
-      }
-    });
+    apiFetch<Department[]>("/api/departments")
+      .then((res) => {
+        if (res.ok && Array.isArray(res.data.data)) {
+          setDepartments(res.data.data);
+        }
+      })
+      .catch(() => {
+        // ignore transient department load failure
+      });
+
+    apiFetch<ClassGroup[]>("/api/classes")
+      .then((res) => {
+        if (res.ok && Array.isArray(res.data.data)) {
+          setClasses(res.data.data);
+        }
+      })
+      .catch(() => {
+        // ignore transient class load failure
+      });
 
     if (existingStudentId) {
-      apiFetch<any>(`/api/students?id=${encodeURIComponent(existingStudentId)}`).then(
-        (res) => {
+      apiFetch<any>(`/api/students?id=${encodeURIComponent(existingStudentId)}`)
+        .then((res) => {
           if (res.ok && res.data.data) {
             const s = res.data.data;
             setForm({
@@ -105,26 +124,48 @@ function RegisterStudentContent() {
               registrationNumber: s.registration_number || "",
               email: s.display_email || "",
               departmentId: s.department_id || "",
+              classId: s.class_id || "",
               branch: s.branch || "",
               year: s.year || 1,
               semester: s.semester || 1,
               section: s.section || "A",
               phone: s.display_phone || "",
             });
+          } else {
+            toast.error(res.data.error || "Failed to load student details.");
           }
-        }
-      );
+        })
+        .catch(() => {
+          toast.error("Failed to load student details.");
+        });
     }
   }, [existingStudentId]);
 
   const startCamera = async () => {
+    if (!navigator.mediaDevices?.getUserMedia) {
+      toast.error("Camera capture requires HTTPS or localhost.");
+      return;
+    }
+
+    stopCamera();
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } },
       });
+      if (!isMountedRef.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
       streamRef.current = stream;
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
+      }
+      const videoTrack = stream.getVideoTracks()[0];
+      if (videoTrack) {
+        videoTrack.onended = () => {
+          toast.warning("Camera disconnected.");
+          stopCamera();
+        };
       }
       setIsStreaming(true);
       setFaceStatusMsg("Camera active. Look directly at the camera to capture face samples.");
@@ -135,6 +176,10 @@ function RegisterStudentContent() {
 
   const captureFromVideo = async () => {
     if (!videoRef.current || !isStreaming) return;
+    if (!videoRef.current.videoWidth || !videoRef.current.videoHeight) {
+      toast.info("Camera feed is still initializing. Please wait a moment.");
+      return;
+    }
     if (!isModelLoaded) {
       toast.error("AI models are not ready yet.");
       return;
@@ -160,6 +205,7 @@ function RegisterStudentContent() {
       ctx?.drawImage(videoRef.current, 0, 0, 320, 240);
       const previewUrl = canvas.toDataURL("image/jpeg", 0.75);
 
+      const nextCount = samples.length + 1;
       setSamples((prev) => [
         ...prev,
         {
@@ -169,11 +215,13 @@ function RegisterStudentContent() {
         },
       ]);
       setFaceStatusMsg(
-        `Sample ${samples.length + 1} captured (quality ${(
+        `Sample ${nextCount} captured (quality ${(
           (result.qualityScore ?? 0.9) * 100
         ).toFixed(0)}%).`
       );
       toast.success("Face sample captured!");
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to capture face sample.");
     } finally {
       setCapturing(false);
     }
@@ -182,12 +230,19 @@ function RegisterStudentContent() {
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (samples.length >= 3) {
+      toast.info("Maximum 3 samples reached. Remove one before uploading another.");
+      e.target.value = "";
+      return;
+    }
     if (!file.type.startsWith("image/")) {
       toast.error("Please select a valid image file (JPG, PNG, WebP).");
+      e.target.value = "";
       return;
     }
     if (!isModelLoaded) {
       toast.error("AI models are still loading.");
+      e.target.value = "";
       return;
     }
 
@@ -284,6 +339,13 @@ function RegisterStudentContent() {
         method: "POST",
         body: JSON.stringify({
           ...form,
+          fullName: form.fullName.trim(),
+          rollNumber: form.rollNumber.trim(),
+          registrationNumber: form.registrationNumber.trim(),
+          email: form.email.trim(),
+          branch: form.branch.trim(),
+          phone: form.phone.trim(),
+          section: form.section.trim() || "A",
           photoUrl: samples[0]?.previewUrl || null,
           biometricConsent,
           faceDescriptors: samples.map((s) => s.descriptor),
@@ -304,6 +366,8 @@ function RegisterStudentContent() {
       );
       stopCamera();
       router.push("/students");
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to submit student registration.");
     } finally {
       setSubmitting(false);
     }
@@ -339,7 +403,7 @@ function RegisterStudentContent() {
       {modelError && (
         <Card className="p-4 border-red-500/30 bg-red-500/10 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 text-sm text-red-200">
-            <AlertTriangle className="h-5 w-5 text-red-400 flex-shrink-0" />
+            <AlertTriangle className="h-5 w-5 text-red-400 shrink-0" />
             <span>{modelError}</span>
           </div>
           <Button size="sm" variant="secondary" onClick={reloadModels}>
@@ -405,6 +469,19 @@ function RegisterStudentContent() {
                 </option>
               ))}
             </Select>
+            <Select
+              label="Assigned Class"
+              value={form.classId}
+              onChange={(e) => setForm({ ...form, classId: e.target.value })}
+              disabled={Boolean(existingStudentId)}
+            >
+              <option value="">Auto / Default Class</option>
+              {classes.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name} — Sec {c.section}
+                </option>
+              ))}
+            </Select>
             <Input
               label="Branch / Specialization"
               placeholder="e.g., Artificial Intelligence"
@@ -457,7 +534,7 @@ function RegisterStudentContent() {
             </div>
           </div>
 
-          <label className="flex items-start gap-3 p-4 rounded-xl bg-[#0D1426] border border-slate-800 cursor-pointer">
+          <label className="flex items-start gap-3 p-4 rounded-xl bg-navy-900 border border-slate-800 cursor-pointer">
             <input
               type="checkbox"
               checked={biometricConsent}
@@ -496,7 +573,7 @@ function RegisterStudentContent() {
             </Badge>
           </div>
 
-          <div className="relative aspect-video rounded-2xl bg-[#070B18] border border-slate-800 overflow-hidden">
+          <div className="relative aspect-video rounded-2xl bg-navy-950 border border-slate-800 overflow-hidden">
             <video
               ref={videoRef}
               autoPlay
@@ -549,7 +626,7 @@ function RegisterStudentContent() {
               </>
             )}
 
-            <label className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#182440] border border-slate-700/80 text-sm font-medium text-white hover:bg-[#1e2d50] cursor-pointer">
+            <label className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-navy-700 border border-slate-700/80 text-sm font-medium text-white hover:bg-navy-700/80 cursor-pointer">
               <Upload className="h-4 w-4" />
               Upload Photo
               <input
@@ -576,7 +653,7 @@ function RegisterStudentContent() {
                 {samples.map((sample, idx) => (
                   <div
                     key={idx}
-                    className="relative rounded-xl overflow-hidden border border-emerald-500/40 bg-[#0D1426]"
+                    className="relative rounded-xl overflow-hidden border border-emerald-500/40 bg-navy-900"
                   >
                     <img
                       src={sample.previewUrl}

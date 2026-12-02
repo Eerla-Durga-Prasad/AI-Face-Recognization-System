@@ -6,7 +6,11 @@ import {
   encodeDescriptorToByteaHex,
   isValidDescriptor,
 } from "@/lib/biometrics";
-import { isSchemaMissingError, normalizeStudentRecord } from "@/lib/db-helpers";
+import {
+  getTeacherAssignedClassIds,
+  isSchemaMissingError,
+  normalizeStudentRecord,
+} from "@/lib/db-helpers";
 
 export const dynamic = "force-dynamic";
 
@@ -64,6 +68,12 @@ export async function GET(request: NextRequest) {
 
     if (profile.role === "student") {
       query = query.eq("user_id", user.id);
+    } else if (profile.role === "teacher") {
+      const assigned = await getTeacherAssignedClassIds(db, user.id);
+      if (assigned.length === 0) {
+        return NextResponse.json({ success: true, data: [] });
+      }
+      query = query.in("class_id", assigned);
     }
 
     const { data, error } = await query;
@@ -86,7 +96,7 @@ export async function POST(request: NextRequest) {
   try {
     const authResult = await requireAuth(request, ["admin", "teacher"]);
     if ("errorResponse" in authResult) return authResult.errorResponse;
-    const { db, serviceDb, user } = authResult.auth;
+    const { db, serviceDb, profile, user } = authResult.auth;
 
     const rate = checkRateLimit(`students-post:${user.id}`, 30, 60_000);
     if (!rate.allowed) {
@@ -239,11 +249,25 @@ export async function POST(request: NextRequest) {
       faceEmbeddingHex = encodeDescriptorToByteaHex(avg);
     }
 
+    let resolvedClassId: string | null = body.classId || body.class_id || null;
+    if (profile.role === "teacher") {
+      const assigned = await getTeacherAssignedClassIds(db, user.id);
+      if (resolvedClassId && !assigned.includes(resolvedClassId)) {
+        return NextResponse.json(
+          { error: "Forbidden: you can only register students into your assigned classes" },
+          { status: 403 }
+        );
+      }
+      if (!resolvedClassId && assigned.length > 0) {
+        resolvedClassId = assigned[0];
+      }
+    }
+
     const basePayload: Record<string, unknown> = {
       user_id: linkedUserId,
       roll_number: rollNumber,
       department_id: departmentId,
-      class_id: body.classId || body.class_id || null,
+      class_id: resolvedClassId,
       year,
       semester,
       section,
@@ -526,6 +550,8 @@ export async function DELETE(request: NextRequest) {
         face_registered: false,
         face_embedding: null,
         face_embedding_updated_at: null,
+        biometric_consent: false,
+        biometric_consent_at: null,
       };
       if (mode === "deactivate") {
         updates.enrollment_status = "inactive";

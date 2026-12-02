@@ -10,6 +10,7 @@ const PUBLIC_PREFIX_ROUTES = [
   "/register",
   "/forgot-password",
   "/reset-password",
+  "/scanner",
   "/privacy",
   "/terms",
 ];
@@ -58,10 +59,10 @@ export default function AuthGuard({ children }: { children: ReactNode }) {
 
   if (!ready || loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#070B18]">
+      <div className="min-h-screen flex items-center justify-center bg-navy-950">
         <div className="flex flex-col items-center gap-4">
-          <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-blue-600 via-violet-600 to-purple-600 p-0.5 shadow-lg shadow-blue-500/20">
-            <div className="w-full h-full rounded-[14px] bg-[#070B18] flex items-center justify-center">
+          <div className="w-11 h-11 rounded-2xl bg-linear-to-br from-blue-600 via-violet-600 to-purple-600 p-0.5 shadow-lg shadow-blue-500/20">
+            <div className="w-full h-full rounded-[14px] bg-navy-950 flex items-center justify-center">
               <div className="w-5 h-5 border-2 border-cyan-400 border-t-transparent rounded-full animate-spin" />
             </div>
           </div>

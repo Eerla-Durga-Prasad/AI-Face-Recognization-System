@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import Link from "next/link";
 import {
@@ -80,6 +80,7 @@ export default function DashboardLayout({
   const [collapsed, setCollapsed] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
+  const userMenuRef = useRef<HTMLDivElement>(null);
   const pathname = usePathname();
   const router = useRouter();
   const { user, profile, loading, signOut } = useAuth();
@@ -96,9 +97,32 @@ export default function DashboardLayout({
     setUserMenuOpen(false);
   }, [pathname]);
 
+  useEffect(() => {
+    const onClickOutside = (e: MouseEvent) => {
+      if (userMenuRef.current && !userMenuRef.current.contains(e.target as Node)) {
+        setUserMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setUserMenuOpen(false);
+        setMobileOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onClickOutside);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onClickOutside);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, []);
+
   const handleSignOut = async () => {
-    await signOut();
-    router.replace("/login");
+    try {
+      await signOut();
+    } finally {
+      router.replace("/login");
+    }
   };
 
   const handleQuickSearch = (e: React.FormEvent) => {
@@ -137,7 +161,7 @@ export default function DashboardLayout({
   };
 
   return (
-    <div className="min-h-screen bg-[#070B18] text-[#F8FAFC] flex">
+    <div className="min-h-screen bg-navy-950 text-[#F8FAFC] flex">
       {/* Mobile Sidebar Backdrop */}
       {mobileOpen && (
         <div
@@ -150,8 +174,8 @@ export default function DashboardLayout({
       {/* Sidebar (Desktop fixed collapsible + Mobile slide-over drawer) */}
       <aside
         className={cn(
-          "fixed inset-y-0 left-0 z-50 flex flex-col bg-[#0D1426] border-r border-slate-800/80 transition-all duration-300",
-          collapsed ? "lg:w-[76px]" : "lg:w-64",
+          "fixed inset-y-0 left-0 z-50 flex flex-col bg-navy-900 border-r border-slate-800/80 transition-all duration-300",
+          collapsed ? "lg:w-19" : "lg:w-64",
           "w-64",
           mobileOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0"
         )}
@@ -163,7 +187,7 @@ export default function DashboardLayout({
           ) : (
             <Link
               href="/dashboard"
-              className="mx-auto w-9 h-9 rounded-xl bg-gradient-to-br from-[#2563EB] to-[#A855F7] flex items-center justify-center shadow-lg shadow-blue-600/20"
+              className="mx-auto w-9 h-9 rounded-xl bg-linear-to-br from-primary-600 to-purple-500 flex items-center justify-center shadow-lg shadow-blue-600/20"
               aria-label="FaceTrack AI Dashboard"
             >
               <ScanFace className="h-5 w-5 text-white" />
@@ -191,14 +215,14 @@ export default function DashboardLayout({
                 className={cn(
                   "flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-all duration-150",
                   active
-                    ? "bg-gradient-to-r from-[#2563EB]/20 via-[#6366F1]/15 to-[#8B5CF6]/15 text-white border border-cyan-500/30 shadow-sm"
-                    : "text-[#94A3B8] hover:text-[#F8FAFC] hover:bg-white/[0.05] border border-transparent",
+                    ? "bg-linear-to-r from-primary-600/20 via-[#6366F1]/15 to-violet-500/15 text-white border border-cyan-500/30 shadow-sm"
+                    : "text-[#94A3B8] hover:text-[#F8FAFC] hover:bg-white/5 border border-transparent",
                   collapsed && "lg:justify-center lg:px-2"
                 )}
               >
                 <item.icon
                   className={cn(
-                    "h-5 w-5 flex-shrink-0",
+                    "h-5 w-5 shrink-0",
                     active ? "text-cyan-400" : "text-slate-400"
                   )}
                 />
@@ -221,14 +245,14 @@ export default function DashboardLayout({
               collapsed && "lg:justify-center lg:px-2"
             )}
           >
-            <LogOut className="h-5 w-5 flex-shrink-0" />
+            <LogOut className="h-5 w-5 shrink-0" />
             <span className={cn(collapsed && "lg:hidden")}>Logout</span>
           </button>
 
           <button
             type="button"
             onClick={() => setCollapsed((prev) => !prev)}
-            className="hidden lg:flex w-full items-center justify-center gap-2 py-2 rounded-xl text-xs text-slate-400 hover:text-white hover:bg-white/[0.05] transition-colors cursor-pointer"
+            className="hidden lg:flex w-full items-center justify-center gap-2 py-2 rounded-xl text-xs text-slate-400 hover:text-white hover:bg-white/5 transition-colors cursor-pointer"
             aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
           >
             {collapsed ? (
@@ -247,16 +271,16 @@ export default function DashboardLayout({
       <div
         className={cn(
           "flex-1 min-w-0 flex flex-col transition-all duration-300",
-          collapsed ? "lg:pl-[76px]" : "lg:pl-64"
+          collapsed ? "lg:pl-19" : "lg:pl-64"
         )}
       >
         {/* Top Bar */}
-        <header className="sticky top-0 z-30 h-16 bg-[#070B18]/85 backdrop-blur-xl border-b border-slate-800/80 px-4 sm:px-6 flex items-center justify-between gap-3">
+        <header className="sticky top-0 z-30 h-16 bg-navy-950/85 backdrop-blur-xl border-b border-slate-800/80 px-4 sm:px-6 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileOpen(true)}
-              className="lg:hidden p-2 -ml-1 rounded-xl text-slate-300 hover:text-white hover:bg-white/[0.06] cursor-pointer"
+              className="lg:hidden p-2 -ml-1 rounded-xl text-slate-300 hover:text-white hover:bg-white/6 cursor-pointer"
               aria-label="Open menu"
             >
               <Menu className="h-5 w-5" />
@@ -270,7 +294,7 @@ export default function DashboardLayout({
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Jump to page or search student..."
-                  className="w-full h-9 pl-9 pr-3 rounded-xl bg-[#0D1426] border border-slate-800 text-xs sm:text-sm text-[#F8FAFC] placeholder:text-slate-500 focus:outline-none focus:border-cyan-500/60"
+                  className="w-full h-9 pl-9 pr-3 rounded-xl bg-navy-900 border border-slate-800 text-xs sm:text-sm text-[#F8FAFC] placeholder:text-slate-500 focus:outline-none focus:border-cyan-500/60"
                 />
               </div>
             </form>
@@ -285,14 +309,14 @@ export default function DashboardLayout({
                   ? "info"
                   : "success"
               }
-              className="capitalize hidden xs:inline-flex"
+              className="capitalize hidden sm:inline-flex"
             >
               {role}
             </Badge>
 
             <Link
               href="/"
-              className="hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#0D1426] border border-slate-800 text-xs text-slate-300 hover:text-white hover:border-slate-700 transition-colors"
+              className="hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-navy-900 border border-slate-800 text-xs text-slate-300 hover:text-white hover:border-slate-700 transition-colors"
             >
               <Home className="h-3.5 w-3.5" />
               Site
@@ -300,22 +324,24 @@ export default function DashboardLayout({
 
             <NotificationBell />
 
-            <div className="relative">
+            <div className="relative" ref={userMenuRef}>
               <button
                 type="button"
                 onClick={() => setUserMenuOpen((prev) => !prev)}
-                className="flex items-center gap-2 p-1.5 pr-2.5 rounded-xl hover:bg-white/[0.06] transition-colors cursor-pointer"
+                className="flex items-center gap-2 p-1.5 pr-2.5 rounded-xl hover:bg-white/6 transition-colors cursor-pointer"
                 aria-label="User menu"
+                aria-expanded={userMenuOpen}
+                aria-haspopup="menu"
               >
                 <Avatar src={profile?.avatar_url} name={displayName} size="sm" />
-                <span className="hidden md:block text-sm font-medium text-slate-200 max-w-[120px] truncate">
+                <span className="hidden md:block text-sm font-medium text-slate-200 max-w-30 truncate">
                   {displayName}
                 </span>
                 <ChevronDown className="h-4 w-4 text-slate-400 hidden md:block" />
               </button>
 
               {userMenuOpen && (
-                <div className="absolute right-0 top-full mt-2 w-56 bg-[#111B32] border border-slate-700/80 rounded-2xl shadow-2xl overflow-hidden z-50">
+                <div className="absolute right-0 top-full mt-2 w-56 bg-navy-800 border border-slate-700/80 rounded-2xl shadow-2xl overflow-hidden z-50">
                   <div className="p-3.5 border-b border-slate-800">
                     <p className="text-sm font-semibold text-[#F8FAFC] truncate">
                       {displayName}
@@ -325,14 +351,14 @@ export default function DashboardLayout({
                   <div className="p-1.5 space-y-0.5">
                     <Link
                       href="/profile"
-                      className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm text-slate-300 hover:text-white hover:bg-white/[0.06]"
+                      className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm text-slate-300 hover:text-white hover:bg-white/6"
                     >
                       <UserCircle className="h-4 w-4" />
                       My Profile
                     </Link>
                     <Link
                       href="/settings"
-                      className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm text-slate-300 hover:text-white hover:bg-white/[0.06]"
+                      className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm text-slate-300 hover:text-white hover:bg-white/6"
                     >
                       <Settings className="h-4 w-4" />
                       Settings

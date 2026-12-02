@@ -21,6 +21,7 @@ import { toast } from "sonner";
 export default function FaceVerifyPage() {
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const isMountedRef = useRef(true);
   const [isStreaming, setIsStreaming] = useState(false);
   const [verifying, setVerifying] = useState(false);
   const [statusMessage, setStatusMessage] = useState(
@@ -49,19 +50,39 @@ export default function FaceVerifyPage() {
   }, []);
 
   useEffect(() => {
+    isMountedRef.current = true;
     return () => {
+      isMountedRef.current = false;
       stopCamera();
     };
   }, [stopCamera]);
 
   const startCamera = async () => {
+    if (!navigator.mediaDevices?.getUserMedia) {
+      toast.error("Camera capture is unavailable in this browser context.");
+      setStatusMessage("Camera capture requires HTTPS or localhost.");
+      return;
+    }
+
+    stopCamera();
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } },
       });
+      if (!isMountedRef.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
       streamRef.current = stream;
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
+      }
+      const videoTrack = stream.getVideoTracks()[0];
+      if (videoTrack) {
+        videoTrack.onended = () => {
+          toast.warning("Camera disconnected.");
+          stopCamera();
+        };
       }
       setIsStreaming(true);
       setMatchResult(null);
@@ -112,6 +133,7 @@ export default function FaceVerifyPage() {
           confidence: res.data.confidence,
         });
         setFaceVerified(true);
+        setStatusMessage(`Verified: ${res.data.student.displayName}`);
         toast.success(`Matched ${res.data.student.displayName}`);
       } else {
         setMatchResult({ matched: false, confidence: res.data.confidence });
@@ -126,7 +148,7 @@ export default function FaceVerifyPage() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-[#070B18] p-4">
+    <div className="min-h-screen flex items-center justify-center bg-navy-950 p-4">
       <div className="w-full max-w-lg space-y-6">
         <div className="text-center space-y-3">
           <div className="flex justify-center">
@@ -152,7 +174,7 @@ export default function FaceVerifyPage() {
             </Badge>
           </div>
 
-          <div className="relative aspect-video rounded-2xl bg-[#0D1426] border border-slate-800 overflow-hidden">
+          <div className="relative aspect-video rounded-2xl bg-navy-900 border border-slate-800 overflow-hidden">
             <video
               ref={videoRef}
               autoPlay
@@ -177,9 +199,9 @@ export default function FaceVerifyPage() {
               }`}
             >
               {matchResult.matched ? (
-                <CheckCircle2 className="h-5 w-5 flex-shrink-0" />
+                <CheckCircle2 className="h-5 w-5 shrink-0" />
               ) : (
-                <AlertTriangle className="h-5 w-5 flex-shrink-0" />
+                <AlertTriangle className="h-5 w-5 shrink-0" />
               )}
               <div className="text-sm">
                 {matchResult.matched
