@@ -133,6 +133,15 @@ WITH CHECK (
     auth.uid() = id
 );
 
+CREATE POLICY "Users can insert own student profile"
+ON public.profiles
+FOR INSERT
+TO authenticated
+WITH CHECK (
+    auth.uid() = id
+    AND role = 'student'::public.user_role
+);
+
 CREATE POLICY "Admins can manage all profiles"
 ON public.profiles
 FOR ALL
@@ -782,7 +791,11 @@ BEGIN
     )
     ON CONFLICT (id)
     DO UPDATE SET
-        email = EXCLUDED.email;
+        email = EXCLUDED.email,
+        full_name = COALESCE(
+            NULLIF(EXCLUDED.full_name, 'Unknown User'),
+            public.profiles.full_name
+        );
 
     RETURN NEW;
 END;

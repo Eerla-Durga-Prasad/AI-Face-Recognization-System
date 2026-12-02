@@ -122,6 +122,16 @@ CREATE TRIGGER enforce_profile_role_protection
     FOR EACH ROW
     EXECUTE FUNCTION public.prevent_non_admin_role_change();
 
+DROP POLICY IF EXISTS "Users can insert own student profile" ON public.profiles;
+CREATE POLICY "Users can insert own student profile"
+    ON public.profiles
+    FOR INSERT
+    TO authenticated
+    WITH CHECK (
+        auth.uid() = id
+        AND role = 'student'::public.user_role
+    );
+
 -- 5. Updated RLS Policies for attendance_sessions, attendance updates, classes, and face_samples
 DROP POLICY IF EXISTS "Authenticated users can view attendance sessions" ON public.attendance_sessions;
 CREATE POLICY "Authenticated users can view attendance sessions"

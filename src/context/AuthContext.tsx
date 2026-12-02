@@ -7,7 +7,13 @@ import {
   useEffect,
   useState,
 } from "react";
-import { supabase } from "@/lib/supabase";
+import {
+  getSupabaseBrowserClient,
+  isSupabaseConfigured,
+  setSupabaseRuntimeConfig,
+  supabase,
+} from "@/lib/supabase";
+import { classifyAuthError } from "@/lib/auth-errors";
 import type { User, Session } from "@supabase/supabase-js";
 import type { Profile } from "@/types";
 
@@ -17,6 +23,7 @@ interface AuthContextType {
   loading: boolean;
   profile: Profile | null;
   faceVerified: boolean;
+  authConfigError: string | null;
   signIn: (
     email: string,
     password: string
@@ -24,8 +31,13 @@ interface AuthContextType {
   signUp: (
     email: string,
     password: string,
-    metadata: { full_name: string }
-  ) => Promise<{ data?: any; error: any }>;
+    metadata: { full_name: string; confirm_password?: string }
+  ) => Promise<{
+    data?: any;
+    error: any;
+    requiresEmailVerification?: boolean;
+    message?: string;
+  }>;
   signOut: () => Promise<void>;
   refreshProfile: () => Promise<void>;
   updatePassword: (newPassword: string) => Promise<{ error: any }>;
@@ -62,6 +74,7 @@ const AuthContext = createContext<AuthContextType>({
   loading: true,
   profile: null,
   faceVerified: false,
+  authConfigError: null,
   signIn: async () => ({ data: null, error: null }),
   signUp: async () => ({ data: null, error: null }),
   signOut: async () => {},
@@ -78,6 +91,40 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [faceVerified, setFaceVerifiedState] = useState(false);
+  const [authConfigError, setAuthConfigError] = useState<string | null>(null);
+
+  const ensureClientConfigured = useCallback(async (): Promise<boolean> => {
+    if (isSupabaseConfigured()) {
+      setAuthConfigError(null);
+      return true;
+    }
+
+    try {
+      const res = await fetch("/api/auth/config", { cache: "no-store" });
+      if (res.ok) {
+        const cfg = await res.json();
+        if (cfg.configured && cfg.url && cfg.anonKey) {
+          const applied = setSupabaseRuntimeConfig(cfg.url, cfg.anonKey);
+          if (applied) {
+            setAuthConfigError(null);
+            return true;
+          }
+        }
+        setAuthConfigError(
+          cfg.error ||
+            "Supabase is not configured. Verify NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY."
+        );
+        return false;
+      }
+    } catch {
+      // ignore fetch error during config probe
+    }
+
+    setAuthConfigError(
+      "Supabase connection is not configured. Missing NEXT_PUBLIC_SUPABASE_URL or NEXT_PUBLIC_SUPABASE_ANON_KEY."
+    );
+    return false;
+  }, []);
 
   const loadProfileForUser = useCallback(async (authUser: User | null) => {
     if (!authUser) {
@@ -85,18 +132,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
-    const { data, error } = await supabase
-      .from("profiles")
-      .select("*")
-      .eq("id", authUser.id)
-      .maybeSingle();
+    try {
+      const { data, error } = await supabase
+        .from("profiles")
+        .select("*")
+        .eq("id", authUser.id)
+        .maybeSingle();
 
-    if (!error && data) {
-      setProfile(data as Profile);
-      return;
+      if (!error && data) {
+        setProfile(data as Profile);
+        return;
+      }
+    } catch (err) {
+      console.error("Profile fetch warning:", err);
     }
 
-    // Fallback safe student profile until DB trigger row appears
     setProfile({
       id: authUser.id,
       full_name:
@@ -118,17 +168,36 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     let mounted = true;
+    let subscription: { unsubscribe: () => void } | null = null;
 
     const initAuth = async () => {
       try {
+        const configured = await ensureClientConfigured();
+        if (!mounted || !configured) {
+          if (mounted) setLoading(false);
+          return;
+        }
+
+        const client = getSupabaseBrowserClient();
         const {
           data: { session: initialSession },
-        } = await supabase.auth.getSession();
+        } = await client.auth.getSession();
 
         if (!mounted) return;
         setSession(initialSession);
         setUser(initialSession?.user ?? null);
         await loadProfileForUser(initialSession?.user ?? null);
+
+        const listener = client.auth.onAuthStateChange(
+          async (_event, nextSession) => {
+            if (!mounted) return;
+            setSession(nextSession);
+            setUser(nextSession?.user ?? null);
+            await loadProfileForUser(nextSession?.user ?? null);
+            setLoading(false);
+          }
+        );
+        subscription = listener.data.subscription;
       } catch (err) {
         console.error("Auth initialization error:", err);
       } finally {
@@ -138,21 +207,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     initAuth();
 
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange(async (_event, nextSession) => {
-      if (!mounted) return;
-      setSession(nextSession);
-      setUser(nextSession?.user ?? null);
-      await loadProfileForUser(nextSession?.user ?? null);
-      setLoading(false);
-    });
-
     return () => {
       mounted = false;
-      subscription.unsubscribe();
+      subscription?.unsubscribe();
     };
-  }, [loadProfileForUser]);
+  }, [ensureClientConfigured, loadProfileForUser]);
 
   const refreshProfile = useCallback(async () => {
     if (!user) return;
@@ -161,61 +220,99 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const signIn = async (email: string, password: string) => {
     try {
-      const { data, error } = await supabase.auth.signInWithPassword({
+      const configured = await ensureClientConfigured();
+      if (!configured) {
+        const classified = classifyAuthError({ code: "supabase_not_configured" });
+        return { data: null, error: classified };
+      }
+
+      const client = getSupabaseBrowserClient();
+      const { data, error } = await client.auth.signInWithPassword({
         email: email.trim().toLowerCase(),
         password,
       });
-      if (!error && data?.user) {
+
+      if (error) {
+        const classified = classifyAuthError(error, "Invalid email or password.");
+        return { data: null, error: classified };
+      }
+
+      if (data?.user) {
         setSession(data.session);
         setUser(data.user);
         await loadProfileForUser(data.user);
       }
-      return { data, error };
+      return { data, error: null };
     } catch (err: any) {
-      return { data: null, error: err };
+      const classified = classifyAuthError(err, "Unable to sign in.");
+      return { data: null, error: classified };
     }
   };
 
   const signUp = async (
     email: string,
     password: string,
-    metadata: { full_name: string }
+    metadata: { full_name: string; confirm_password?: string }
   ) => {
     try {
-      const cleanEmail = email.trim().toLowerCase();
-      const { data, error } = await supabase.auth.signUp({
-        email: cleanEmail,
-        password,
-        options: {
-          data: {
-            full_name: metadata.full_name.trim(),
-          },
-          emailRedirectTo:
-            typeof window !== "undefined"
-              ? `${window.location.origin}/login`
-              : undefined,
-        },
+      const res = await fetch("/api/auth/signup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          fullName: metadata.full_name,
+          email: email.trim().toLowerCase(),
+          password,
+          confirmPassword: metadata.confirm_password ?? password,
+        }),
       });
 
-      if (!error && data?.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
-        return {
-          data: null,
-          error: {
-            message:
-              "An account with this email already exists. Please sign in or use Forgot Password.",
-            status: 409,
+      const payload = await res.json().catch(() => ({}));
+
+      if (!res.ok) {
+        const classified = classifyAuthError(
+          {
+            message: payload.error,
+            code: payload.code,
+            status: res.status,
           },
-        };
+          "Unable to create account."
+        );
+        return { data: null, error: classified };
       }
 
-      return { data, error };
+      if (payload.session?.access_token && payload.session?.refresh_token) {
+        const configured = await ensureClientConfigured();
+        if (configured) {
+          const client = getSupabaseBrowserClient();
+          const { data: sessionData, error: sessionErr } =
+            await client.auth.setSession({
+              access_token: payload.session.access_token,
+              refresh_token: payload.session.refresh_token,
+            });
+          if (!sessionErr && sessionData.session) {
+            setSession(sessionData.session);
+            setUser(sessionData.session.user);
+            await loadProfileForUser(sessionData.session.user);
+          }
+        }
+      }
+
+      return {
+        data: { user: payload.user, session: payload.session },
+        error: null,
+        requiresEmailVerification: Boolean(payload.requiresEmailVerification),
+        message: payload.message,
+      };
     } catch (err: any) {
-      return { data: null, error: err };
+      const classified = classifyAuthError(err, "Unable to create account.");
+      return { data: null, error: classified };
     }
   };
 
   const signOut = async () => {
-    await supabase.auth.signOut();
+    if (isSupabaseConfigured()) {
+      await getSupabaseBrowserClient().auth.signOut();
+    }
     setUser(null);
     setSession(null);
     setProfile(null);
@@ -224,8 +321,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const updatePassword = async (newPassword: string) => {
-    const { error } = await supabase.auth.updateUser({ password: newPassword });
-    return { error };
+    if (!isSupabaseConfigured()) {
+      return { error: classifyAuthError({ code: "supabase_not_configured" }) };
+    }
+    const { error } = await getSupabaseBrowserClient().auth.updateUser({
+      password: newPassword,
+    });
+    return { error: error ? classifyAuthError(error) : null };
   };
 
   const setFaceVerified = (verified: boolean) => {
@@ -241,6 +343,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         loading,
         profile,
         faceVerified,
+        authConfigError,
         signIn,
         signUp,
         signOut,

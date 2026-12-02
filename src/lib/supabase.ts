@@ -1,24 +1,99 @@
 import { createClient, SupabaseClient } from "@supabase/supabase-js";
 
+const PLACEHOLDER_TOKENS = [
+  "placeholder.supabase.co",
+  "your-project.supabase.co",
+  "placeholder-anon-key",
+  "your-anon-key-here",
+];
+
 let browserClientInstance: SupabaseClient | null = null;
+let runtimeUrl = "";
+let runtimeAnonKey = "";
+
+export function isValidSupabaseConfigValues(url: string, anonKey: string): boolean {
+  const cleanUrl = url.trim().replace(/\/+$/, "");
+  const cleanKey = anonKey.trim();
+
+  if (!cleanUrl || !cleanKey) return false;
+  if (
+    PLACEHOLDER_TOKENS.some(
+      (token) =>
+        cleanUrl.toLowerCase().includes(token) ||
+        cleanKey.toLowerCase().includes(token)
+    )
+  ) {
+    return false;
+  }
+
+  try {
+    const parsed = new URL(cleanUrl);
+    return (
+      parsed.protocol === "https:" ||
+      parsed.hostname === "localhost" ||
+      parsed.hostname === "127.0.0.1"
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function getConfiguredSupabaseParams(): { url: string; anonKey: string } | null {
+  const envUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL || "").trim().replace(/\/+$/, "");
+  const envKey = (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "").trim();
+
+  if (isValidSupabaseConfigValues(envUrl, envKey)) {
+    return { url: envUrl, anonKey: envKey };
+  }
+
+  if (isValidSupabaseConfigValues(runtimeUrl, runtimeAnonKey)) {
+    return { url: runtimeUrl, anonKey: runtimeAnonKey };
+  }
+
+  return null;
+}
+
+export function isSupabaseConfigured(): boolean {
+  return getConfiguredSupabaseParams() !== null;
+}
+
+/**
+ * Sets runtime Supabase client credentials (fetched from /api/auth/config if build-time
+ * NEXT_PUBLIC_* vars were omitted) and resets the cached client instance if changed.
+ */
+export function setSupabaseRuntimeConfig(url: string, anonKey: string): boolean {
+  const cleanUrl = url.trim().replace(/\/+$/, "");
+  const cleanKey = anonKey.trim();
+
+  if (!isValidSupabaseConfigValues(cleanUrl, cleanKey)) {
+    return false;
+  }
+
+  if (runtimeUrl !== cleanUrl || runtimeAnonKey !== cleanKey) {
+    runtimeUrl = cleanUrl;
+    runtimeAnonKey = cleanKey;
+    browserClientInstance = null;
+  }
+  return true;
+}
 
 /**
  * Returns a Supabase client for browser/client-side use.
- * Evaluates environment variables at call time, avoiding build-time initialization errors.
+ * Never falls back to a dead placeholder domain in production requests.
  */
 export const getSupabaseBrowserClient = (): SupabaseClient => {
   if (browserClientInstance) {
     return browserClientInstance;
   }
 
-  const rawUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL || "").trim();
-  const rawAnonKey = (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "").trim();
-  const supabaseUrl = rawUrl.replace(/\/+$/, "");
+  const configured = getConfiguredSupabaseParams();
+  if (!configured) {
+    throw new Error(
+      "Supabase is not configured. Missing valid NEXT_PUBLIC_SUPABASE_URL or NEXT_PUBLIC_SUPABASE_ANON_KEY."
+    );
+  }
 
-  const url = supabaseUrl || "https://placeholder.supabase.co";
-  const key = rawAnonKey || "placeholder-anon-key";
-
-  browserClientInstance = createClient(url, key, {
+  browserClientInstance = createClient(configured.url, configured.anonKey, {
     auth: {
       persistSession: true,
       autoRefreshToken: true,
@@ -34,6 +109,7 @@ export const getSupabaseBrowserClient = (): SupabaseClient => {
  */
 export async function getAccessToken(): Promise<string | null> {
   if (typeof window === "undefined") return null;
+  if (!isSupabaseConfigured()) return null;
   const client = getSupabaseBrowserClient();
   const { data } = await client.auth.getSession();
   return data.session?.access_token ?? null;

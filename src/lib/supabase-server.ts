@@ -1,31 +1,80 @@
 import { createClient, SupabaseClient } from "@supabase/supabase-js";
 
-const PLACEHOLDER_KEY_PATTERNS = [
+const PLACEHOLDER_PATTERNS = [
   "your-service-role-key-here",
   "your-anon-key-here",
+  "your-project.supabase.co",
+  "placeholder.supabase.co",
   "placeholder",
 ];
 
+function isPlaceholder(value: string): boolean {
+  const lower = value.toLowerCase();
+  return PLACEHOLDER_PATTERNS.some((p) => lower.includes(p));
+}
+
+export function validateSupabaseServerEnv():
+  | { ok: true; url: string; anonKey: string }
+  | { ok: false; code: "supabase_not_configured" | "invalid_url"; error: string } {
+  const url = (
+    process.env.NEXT_PUBLIC_SUPABASE_URL ||
+    process.env.SUPABASE_URL ||
+    ""
+  )
+    .trim()
+    .replace(/\/+$/, "");
+
+  const anonKey = (
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+    process.env.SUPABASE_ANON_KEY ||
+    ""
+  ).trim();
+
+  if (!url || !anonKey || isPlaceholder(url) || isPlaceholder(anonKey)) {
+    return {
+      ok: false,
+      code: "supabase_not_configured",
+      error:
+        "NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY must be configured with valid Supabase project credentials.",
+    };
+  }
+
+  try {
+    const parsed = new URL(url);
+    if (
+      parsed.protocol !== "https:" &&
+      parsed.hostname !== "localhost" &&
+      parsed.hostname !== "127.0.0.1"
+    ) {
+      return {
+        ok: false,
+        code: "invalid_url",
+        error: "NEXT_PUBLIC_SUPABASE_URL must use https://.",
+      };
+    }
+  } catch {
+    return {
+      ok: false,
+      code: "invalid_url",
+      error: "NEXT_PUBLIC_SUPABASE_URL is not a valid URL.",
+    };
+  }
+
+  return { ok: true, url, anonKey };
+}
+
 export function getSupabaseEnv(): { url: string; anonKey: string } {
-  const url = (process.env.NEXT_PUBLIC_SUPABASE_URL || "").trim().replace(/\/+$/, "");
-  const anonKey = (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "").trim();
-
-  if (!url) {
-    throw new Error("NEXT_PUBLIC_SUPABASE_URL environment variable is required.");
+  const validation = validateSupabaseServerEnv();
+  if (!validation.ok) {
+    throw new Error(validation.error);
   }
-  if (!anonKey) {
-    throw new Error("NEXT_PUBLIC_SUPABASE_ANON_KEY environment variable is required.");
-  }
-
-  return { url, anonKey };
+  return { url: validation.url, anonKey: validation.anonKey };
 }
 
 export function isServiceRoleConfigured(): boolean {
   const rawServiceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
   if (!rawServiceKey) return false;
-  return !PLACEHOLDER_KEY_PATTERNS.some((p) =>
-    rawServiceKey.toLowerCase().includes(p)
-  );
+  return !isPlaceholder(rawServiceKey);
 }
 
 /**
@@ -70,7 +119,7 @@ export const getUserScopedClient = (accessToken: string): SupabaseClient => {
 };
 
 /**
- * Anonymous server client for public non-PII endpoints (like RPC stats).
+ * Anonymous server client for public non-PII endpoints and Auth flows.
  */
 export const getAnonServerClient = (): SupabaseClient => {
   const { url, anonKey } = getSupabaseEnv();

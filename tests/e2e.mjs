@@ -77,7 +77,25 @@ async function run() {
     }
     console.log(`Verified ${protectedEndpoints.length} protected endpoints return 401.`);
 
-    // 2. Public stats & local model assets
+    // 2. Public stats, auth config, validation, & local model assets
+    const authCfg = await fetch(`${BASE_URL}/api/auth/config`);
+    assert.strictEqual(authCfg.status, 200);
+    const authCfgJson = await authCfg.json();
+    assert.strictEqual(authCfgJson.configured, true, "Supabase public runtime config must be configured");
+    assert(authCfgJson.url.includes("supabase.co"), "Expected valid Supabase URL");
+
+    const badSignup = await fetch(`${BASE_URL}/api/auth/signup`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        fullName: "Test User",
+        email: "not-an-email",
+        password: "Password123",
+        confirmPassword: "Password123",
+      }),
+    });
+    assert.strictEqual(badSignup.status, 400);
+
     const pubStats = await fetch(`${BASE_URL}/api/public-stats`);
     assert.strictEqual(pubStats.status, 200);
     const pubJson = await pubStats.json();
@@ -231,7 +249,16 @@ async function run() {
       );
       console.log("Verified ZERO browser console errors and ZERO uncaught page errors.");
 
-      // Live Supabase Auth negative test (expected 400 Invalid login credentials)
+      // Live Supabase Auth negative test (expected 400 Invalid login credentials & signup Supabase round-trip)
+      await page.goto(`${BASE_URL}/register`, { waitUntil: "domcontentloaded" });
+      await page.getByPlaceholder("John Doe").fill("Signup Probe");
+      await page.getByPlaceholder("you@institution.edu").fill("test@invalid.local");
+      await page.getByPlaceholder("Min 8 chars (letters & numbers)").fill("Pass1234");
+      await page.getByPlaceholder("Re-enter your password").fill("Pass1234");
+      await page.getByRole("button", { name: "Create Account" }).click();
+      await page.getByText(/please enter a valid email address/i).waitFor({ state: "visible", timeout: 20000 });
+      console.log("Verified live /api/auth/signup -> Supabase Auth round-trip (no Failed to fetch).");
+
       await page.goto(`${BASE_URL}/login`, { waitUntil: "domcontentloaded" });
       const emailInput = page.getByPlaceholder("you@institution.edu");
       await emailInput.waitFor({ state: "visible", timeout: 10000 });

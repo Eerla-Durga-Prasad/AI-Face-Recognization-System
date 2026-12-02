@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getAnonServerClient } from "@/lib/supabase-server";
+import { getAnonServerClient, validateSupabaseServerEnv } from "@/lib/supabase-server";
+import { classifyAuthError } from "@/lib/auth-errors";
 import { checkRateLimit } from "@/lib/rate-limit";
 
 export const dynamic = "force-dynamic";
@@ -14,6 +15,14 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         { error: "Too many password reset requests. Please wait a minute and try again." },
         { status: 429 }
+      );
+    }
+
+    const envCheck = validateSupabaseServerEnv();
+    if (!envCheck.ok) {
+      return NextResponse.json(
+        { error: envCheck.error, code: envCheck.code },
+        { status: 503 }
       );
     }
 
@@ -38,7 +47,11 @@ export async function POST(request: NextRequest) {
     });
 
     if (error) {
-      return NextResponse.json({ error: error.message }, { status: 400 });
+      const classified = classifyAuthError(error, "Unable to send password reset email.");
+      return NextResponse.json(
+        { error: classified.message, code: classified.code },
+        { status: classified.status }
+      );
     }
 
     return NextResponse.json({
@@ -46,10 +59,11 @@ export async function POST(request: NextRequest) {
       message: "Password reset email sent if an account exists for this address.",
     });
   } catch (error) {
-    console.error("Error in reset-password:", error);
+    const classified = classifyAuthError(error, "Unable to process password reset right now.");
+    console.error("Error in reset-password:", classified.code);
     return NextResponse.json(
-      { error: "Unable to process password reset right now" },
-      { status: 500 }
+      { error: classified.message, code: classified.code },
+      { status: classified.status >= 400 ? classified.status : 500 }
     );
   }
 }

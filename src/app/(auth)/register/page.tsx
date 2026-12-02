@@ -66,25 +66,20 @@ export default function RegisterPage() {
 
     setLoading(true);
     try {
-      const { data, error: signUpErr } = await signUp(
-        formData.email,
-        formData.password,
-        { full_name: formData.fullName }
-      );
+      const result = await signUp(formData.email, formData.password, {
+        full_name: formData.fullName,
+        confirm_password: formData.confirmPassword,
+      });
 
-      if (signUpErr) {
-        let msg = signUpErr.message || "Failed to create account.";
-        if (signUpErr.status === 500) {
-          msg =
-            "Database error creating profile. Ensure the Supabase auth trigger is configured.";
-        }
-        setError(msg);
+      if (result.error) {
+        setError(result.error.message || "Failed to create account.");
         return;
       }
 
-      if (data?.user && !data?.session) {
+      if (result.requiresEmailVerification || !result.data?.session) {
         setSuccessMessage(
-          `Account created for ${formData.email.trim()}. Please check your email inbox and click the verification link before signing in.`
+          result.message ||
+            `Account created for ${formData.email.trim().toLowerCase()}. Please check your email inbox and click the verification link before signing in.`
         );
         toast.success("Account created! Verify your email to continue.");
       } else {
